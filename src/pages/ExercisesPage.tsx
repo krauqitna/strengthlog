@@ -157,13 +157,13 @@ export function ExercisesPage() {
         </button>
       </div>
 
-      {/* 部位大类筛选：手机端横向滑动，默认"全部" */}
-      <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+      {/* 部位大类筛选：平分宽度，常见手机宽度下一行放下、无横向滑动；默认"全部" */}
+      <div className="flex max-w-lg gap-1">
         {MUSCLE_CATEGORIES.map((c) => (
           <button
             key={c}
             onClick={() => setCategory(c)}
-            className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+            className={`min-w-0 flex-1 whitespace-nowrap rounded-full px-1 py-1.5 text-xs font-semibold transition-colors ${
               category === c
                 ? 'bg-brand-600 text-white shadow-sm'
                 : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
