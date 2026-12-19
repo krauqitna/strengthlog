@@ -41,6 +41,84 @@ export interface ParseImportResult {
   preview?: ImportPreview
 }
 
+/** 导入模式：新增一条 / 合并到当天记录 / 覆盖当天记录 */
+export type ImportMode = 'create' | 'merge' | 'overwrite'
+
+/** 找出与指定日期相同的已有记录，按创建时间升序 */
+export function findWorkoutsByDate(workouts: Workout[], date: string): Workout[] {
+  return workouts
+    .filter((w) => w.date === date)
+    .sort((a, b) => a.createdAt - b.createdAt)
+}
+
+export interface ResolveImportResult {
+  workout: Workout
+  action: 'created' | 'merged' | 'overwritten'
+  /** 被合并/覆盖的目标记录信息（用于提示用户） */
+  target?: { id: string; startTime: string; exerciseCount: number; setCount: number }
+}
+
+/**
+ * 根据导入模式算出最终要保存的记录。纯函数，不写数据库。
+ * - create：始终新建（保持原有行为）
+ * - merge：追加到当天最新一条记录的同名动作组；无同日记录则新建
+ * - overwrite：用导入内容替换当天最新一条记录，但保留其 id 与 createdAt（统计连续）
+ */
+export function resolveImportMode(
+  incoming: Workout,
+  workouts: Workout[],
+  mode: ImportMode,
+): ResolveImportResult {
+  const sameDay = findWorkoutsByDate(workouts, incoming.date)
+  const target = sameDay[sameDay.length - 1]
+
+  if (mode === 'create' || !target) {
+    return { workout: incoming, action: 'created' }
+  }
+
+  const targetInfo = {
+    id: target.id,
+    startTime: target.startTime,
+    exerciseCount: target.exercises.length,
+    setCount: target.exercises.reduce((n, ex) => n + ex.sets.length, 0),
+  }
+  const now = Date.now()
+
+  if (mode === 'overwrite') {
+    return {
+      workout: {
+        ...incoming,
+        id: target.id,
+        createdAt: target.createdAt,
+        updatedAt: now,
+      },
+      action: 'overwritten',
+      target: targetInfo,
+    }
+  }
+
+  // merge：同名动作追加组，新动作整段加入；组沿用 incoming 已生成的新 id
+  const mergedExercises = target.exercises.map((ex) => ({ ...ex, sets: [...ex.sets] }))
+  incoming.exercises.forEach((inc) => {
+    const existing = mergedExercises.find((e) => e.exerciseName === inc.exerciseName)
+    if (existing) {
+      existing.sets.push(...inc.sets.map((s) => ({ ...s })))
+    } else {
+      mergedExercises.push({ ...inc, sets: inc.sets.map((s) => ({ ...s })) })
+    }
+  })
+
+  return {
+    workout: {
+      ...target,
+      exercises: mergedExercises,
+      updatedAt: now,
+    },
+    action: 'merged',
+    target: targetInfo,
+  }
+}
+
 /** 解析并校验剪贴板 JSON，生成预览（不会写入数据库） */
 export function parseImport(text: string, exercises: Exercise[]): ParseImportResult {
   if (!text.trim()) return { ok: false, error: '剪贴板为空' }

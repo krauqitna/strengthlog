@@ -173,7 +173,7 @@ export function PlanEditorPage() {
       </section>
 
       {/* 底部操作栏 */}
-      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur md:sticky md:bottom-0 md:mx-0">
+      <div className="sticky bottom-20 z-20 -mx-4 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur md:bottom-0 md:mx-0">
         <div className="mx-auto flex max-w-5xl gap-2">
           <button className="btn-primary flex-1" onClick={() => void handleSave()}>
             <Icon name="save" className="h-4 w-4" /> 保存计划

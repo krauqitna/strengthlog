@@ -3,7 +3,7 @@ import { Icon } from '../components/Icon'
 import { ConfirmDialog, Modal } from '../components/Common'
 import { useApp } from '../context/AppContext'
 import { buildBackupPayload, exportBackup, restoreBackup, validateBackup, type ValidationResult } from '../lib/backup'
-import { buildImportWorkout, parseImport } from '../lib/importWorkout'
+import { buildImportWorkout, findWorkoutsByDate, parseImport, resolveImportMode, type ImportMode } from '../lib/importWorkout'
 import { serializeWorkoutsExport } from '../lib/workoutsExport'
 import { copyTextToClipboard } from '../lib/clipboard'
 import { fmtNum } from '../lib/utils'
@@ -45,6 +45,7 @@ export function DataPage() {
   const [parseError, setParseError] = useState('')
   const [importing, setImporting] = useState(false)
   const [showFormat, setShowFormat] = useState(false)
+  const [importMode, setImportMode] = useState<ImportMode>('create')
 
   // 剪贴板导出（失败时的手动复制降级）
   const [fallbackText, setFallbackText] = useState<string | null>(null)
@@ -150,6 +151,8 @@ export function DataPage() {
     }
     setPreview(result.preview)
     setMappedIds([...result.preview.matchedExerciseIds])
+    // 同日已有记录时默认选"合并"，否则固定"新增"
+    setImportMode(findWorkoutsByDate(workouts, result.preview.raw.date).length > 0 ? 'merge' : 'create')
   }
 
   const hasBlockingError = preview
@@ -160,14 +163,19 @@ export function DataPage() {
   async function handleImport() {
     if (!preview || hasBlockingError) return
     setImporting(true)
-    const workout = buildImportWorkout(preview, exercises, mappedIds)
-    await saveWorkout(workout)
+    const incoming = buildImportWorkout(preview, exercises, mappedIds)
+    const result = resolveImportMode(incoming, workouts, importMode)
+    await saveWorkout(result.workout)
     setImporting(false)
     setPreview(null)
     setImportText('')
     setMappedIds([])
-    notify(`已导入：${workout.date} · ${workout.exercises.length} 个动作 · ${workoutSets(workout)} 组`, 'success')
+    const actionText = result.action === 'created' ? '已新增' : result.action === 'merged' ? '已合并到当天记录' : '已覆盖当天记录'
+    notify(`${actionText}：${result.workout.date} · ${result.workout.exercises.length} 个动作 · ${workoutSets(result.workout)} 组`, 'success')
   }
+
+  // 预览里同日已有记录，用于展示模式选项
+  const sameDayRecords = preview ? findWorkoutsByDate(workouts, preview.raw.date) : []
 
   return (
     <div className="space-y-4">
@@ -241,7 +249,7 @@ export function DataPage() {
           </span>
           <div>
             <h3 className="text-sm font-bold text-slate-800">从剪贴板导入训练记录</h3>
-            <p className="text-[11px] text-slate-500">为未来与 AI 工具协作准备，只新增记录，不覆盖任何已有数据</p>
+            <p className="text-[11px] text-slate-500">为未来与 AI 工具协作准备，可选新增 / 合并 / 覆盖当天记录</p>
           </div>
         </div>
 
@@ -295,6 +303,51 @@ export function DataPage() {
               <p className="mb-3 text-[11px] text-amber-700">提示：{preview.warnings.length} 组未提供 RIR，将保存为空。</p>
             )}
 
+            {/* 导入方式：同日已有记录时可选合并/覆盖 */}
+            <div className="mb-3 rounded-xl border border-slate-200 bg-white p-3">
+              <p className="mb-2 text-xs font-bold text-slate-800">导入方式</p>
+              {sameDayRecords.length > 0 && (
+                <p className="mb-2 text-[11px] leading-relaxed text-amber-700">
+                  <Icon name="warning" className="mr-1 inline h-3.5 w-3.5" />
+                  当天已有 {sameDayRecords.length} 条记录（最新：{sameDayRecords[sameDayRecords.length - 1].startTime} · {sameDayRecords[sameDayRecords.length - 1].exercises.length} 个动作）
+                </p>
+              )}
+              <div className="grid gap-2 sm:grid-cols-3">
+                {([
+                  { value: 'create', label: '新增记录', desc: '作为独立的一条新记录' },
+                  { value: 'merge', label: '合并', desc: '把动作/组合并到当天记录' },
+                  { value: 'overwrite', label: '覆盖', desc: '替换当天记录的内容' },
+                ] as { value: ImportMode; label: string; desc: string }[]).map((opt) => {
+                  const disabled = opt.value !== 'create' && sameDayRecords.length === 0
+                  return (
+                    <button
+                      key={opt.value}
+                      onClick={() => setImportMode(opt.value)}
+                      disabled={disabled}
+                      className={`rounded-xl border p-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                        importMode === opt.value
+                          ? 'border-brand-500 bg-brand-50 ring-1 ring-brand-200'
+                          : 'border-slate-200 hover:bg-slate-50'
+                      } ${opt.value === 'overwrite' && importMode === opt.value ? 'border-red-400 bg-red-50 ring-red-200' : ''}`}
+                    >
+                      <span className="block text-xs font-semibold text-slate-800">{opt.label}</span>
+                      <span className="mt-0.5 block text-[10px] leading-tight text-slate-500">{opt.desc}</span>
+                    </button>
+                  )
+                })}
+              </div>
+              {sameDayRecords.length > 1 && importMode !== 'create' && (
+                <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
+                  当天有多条记录，将作用到最新的一条；其余记录不受影响。
+                </p>
+              )}
+              {importMode === 'overwrite' && sameDayRecords.length > 0 && (
+                <p className="mt-2 text-[10px] leading-relaxed text-red-600">
+                  覆盖会替换该记录的日期时间、动作与组数据，此操作不可撤销，建议先导出备份。
+                </p>
+              )}
+            </div>
+
             <div className="space-y-3">
               {preview.raw.exercises.map((ex, i) => (
                 <div key={i} className="rounded-xl border border-slate-200 bg-white p-3">
@@ -342,9 +395,13 @@ export function DataPage() {
             </div>
 
             <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-              <button className="btn-primary flex-1" disabled={hasBlockingError || importing} onClick={() => void handleImport()}>
+              <button
+                className={`flex-1 ${importMode === 'overwrite' ? 'btn-danger' : 'btn-primary'}`}
+                disabled={hasBlockingError || importing}
+                onClick={() => void handleImport()}
+              >
                 <Icon name="check" className="h-4 w-4" />
-                {importing ? '保存中…' : '确认导入这条训练记录'}
+                {importing ? '保存中…' : importMode === 'create' ? '确认新增这条记录' : importMode === 'merge' ? '确认合并到当天记录' : '确认覆盖当天记录'}
               </button>
               <button
                 className="btn-secondary"
@@ -399,7 +456,7 @@ export function DataPage() {
           <li>· <code className="text-brand-700">date</code> 必填，格式 YYYY-MM-DD</li>
           <li>· <code className="text-brand-700">startTime</code> 可选，格式 HH:mm</li>
           <li>· <code className="text-brand-700">weight / reps</code> 至少填一个，rir 可选</li>
-          <li>· 一次可导入多个动作、多个组；只新增一条训练记录，不覆盖已有内容</li>
+          <li>· 一次可导入多个动作、多个组；可选新增、合并到当天记录，或覆盖当天记录</li>
         </ul>
       </Modal>
 
