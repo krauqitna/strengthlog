@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { Icon } from '../components/Icon'
 import { ConfirmDialog, Modal } from '../components/Common'
 import { useApp } from '../context/AppContext'
-import { buildBackupPayload, exportBackup, restoreBackup, validateBackup, type ValidationResult } from '../lib/backup'
+import { buildBackupPayload, exportBackup, mergeBackup, restoreBackup, validateBackup, type ValidationResult } from '../lib/backup'
 import { buildImportWorkout, findWorkoutsByDate, parseImport, resolveImportMode, type ImportMode } from '../lib/importWorkout'
 import { serializeWorkoutsExport } from '../lib/workoutsExport'
 import { copyTextToClipboard } from '../lib/clipboard'
@@ -37,6 +37,8 @@ export function DataPage() {
   const [restoreCheck, setRestoreCheck] = useState<ValidationResult | null>(null)
   const [confirmRestore, setConfirmRestore] = useState(false)
   const [restoring, setRestoring] = useState(false)
+  const [showRestoreChoice, setShowRestoreChoice] = useState(false)
+  const [merging, setMerging] = useState(false)
 
   // 剪贴板导入
   const [importText, setImportText] = useState('')
@@ -111,7 +113,7 @@ export function DataPage() {
     const check = validateBackup(parsed)
     setRestoreText(text)
     setRestoreCheck(check)
-    if (check.ok) setConfirmRestore(true)
+    if (check.ok) setShowRestoreChoice(true)
     else notify(check.error ?? '文件校验失败', 'error')
     if (fileRef.current) fileRef.current.value = ''
   }
@@ -128,6 +130,26 @@ export function DataPage() {
       notify(`恢复完成：${result.counts?.workouts ?? 0} 条训练记录`, 'success')
     } else {
       notify(result.error ?? '恢复失败', 'error')
+    }
+  }
+
+  async function handleMerge() {
+    if (!restoreText) return
+    setMerging(true)
+    const result = await mergeBackup(restoreText)
+    setMerging(false)
+    setShowRestoreChoice(false)
+    setRestoreText(null)
+    setRestoreCheck(null)
+    if (result.ok && result.counts) {
+      const c = result.counts
+      notify(
+        `合并完成：新增 ${c.exercisesAdded} 个动作、${c.plansAdded} 个计划、${c.workoutsAdded} 条训练记录` +
+          `（跳过已存在：${c.exercisesSkipped} / ${c.plansSkipped} / ${c.workoutsSkipped}）`,
+        'success',
+      )
+    } else {
+      notify(result.error ?? '合并失败', 'error')
     }
   }
 
@@ -206,7 +228,7 @@ export function DataPage() {
           </span>
           <div>
             <h3 className="text-sm font-bold text-slate-800">备份与恢复</h3>
-            <p className="text-[11px] text-slate-500">导出完整 JSON，或从此前导出的文件恢复全部数据</p>
+            <p className="text-[11px] text-slate-500">导出完整 JSON，或从此前导出的文件合并 / 恢复数据</p>
           </div>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row">
@@ -214,7 +236,7 @@ export function DataPage() {
             <Icon name="download" className="h-4 w-4" /> 导出全部数据（文件）
           </button>
           <button className="btn-secondary flex-1" onClick={() => fileRef.current?.click()}>
-            <Icon name="upload" className="h-4 w-4" /> 从备份文件恢复
+            <Icon name="upload" className="h-4 w-4" /> 从备份文件导入
           </button>
           <input
             ref={fileRef}
@@ -237,7 +259,7 @@ export function DataPage() {
         </p>
         <p className="mt-3 rounded-lg bg-amber-50 p-2.5 text-[11px] leading-relaxed text-amber-800">
           <Icon name="warning" className="mr-1 inline h-3.5 w-3.5" />
-          恢复会先校验文件，确认后覆盖当前全部数据。恢复前应用会提示确认；校验不通过的文件不会被写入。
+          导入会先校验文件，通过后可选「合并导入」（只补进当前库缺少的数据，现有数据不变）或「覆盖恢复」（清空后写入）。校验不通过的文件不会被写入。
         </p>
       </section>
 
@@ -420,6 +442,59 @@ export function DataPage() {
       <p className="pt-2 text-center text-[11px] text-slate-400">
         提示：应用升级不会清空数据。升级前仍建议导出一份备份。
       </p>
+
+      {/* 导入方式选择 */}
+      <Modal
+        open={showRestoreChoice}
+        onClose={() => {
+          if (!merging) {
+            setShowRestoreChoice(false)
+            setRestoreText(null)
+            setRestoreCheck(null)
+          }
+        }}
+        title="选择导入方式"
+        footer={
+          <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
+            <button
+              className="btn-secondary"
+              disabled={merging}
+              onClick={() => { setShowRestoreChoice(false); setRestoreText(null); setRestoreCheck(null) }}
+            >
+              取消
+            </button>
+            <button
+              className="btn-danger"
+              disabled={merging}
+              onClick={() => { setShowRestoreChoice(false); setConfirmRestore(true) }}
+            >
+              覆盖恢复
+            </button>
+            <button className="btn-primary" disabled={merging} onClick={() => void handleMerge()}>
+              {merging ? '合并中…' : '合并导入'}
+            </button>
+          </div>
+        }
+      >
+        <p className="text-sm leading-relaxed text-slate-600">
+          文件校验通过：{restoreCheck?.data?.exercises.length ?? 0} 个动作、
+          {restoreCheck?.data?.plans.length ?? 0} 个计划、
+          {restoreCheck?.data?.workouts.length ?? 0} 条训练记录。
+        </p>
+        <div className="mt-3 space-y-2">
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs leading-relaxed text-emerald-800">
+            <p className="font-bold">合并导入（推荐）</p>
+            <p className="mt-1">
+              按 id 去重，只把当前库里还没有的数据补进来。已存在的动作、计划和训练记录完全不动，
+              也不会删除任何现有数据。适合把另一台设备或旧备份里的记录并进来。
+            </p>
+          </div>
+          <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs leading-relaxed text-red-700">
+            <p className="font-bold">覆盖恢复</p>
+            <p className="mt-1">清空当前全部数据后写入文件内容，会丢失本机现有记录。下一步还会再次确认。</p>
+          </div>
+        </div>
+      </Modal>
 
       {/* 恢复确认 */}
       <ConfirmDialog

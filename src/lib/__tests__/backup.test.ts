@@ -1,6 +1,6 @@
-import { validateBackup, restoreBackup } from '../backup'
+import { validateBackup, restoreBackup, mergeBackup } from '../backup'
 import { db } from '../../db/database'
-import { makeBackup, makeWorkout } from '../../test/fixtures'
+import { makeBackup, makeWorkout, makeExerciseRecord } from '../../test/fixtures'
 
 beforeEach(async () => {
   await db.transaction('rw', db.exercises, db.plans, db.workouts, async () => {
@@ -110,5 +110,81 @@ describe('备份恢复流程', () => {
     const result = await restoreBackup(JSON.stringify(bad))
     expect(result.ok).toBe(false)
     expect(await db.workouts.count()).toBe(before)
+  })
+})
+
+describe('备份合并流程', () => {
+  it('只新增本地缺失的数据，并准确报告新增/跳过数量', async () => {
+    const localExercise = makeExerciseRecord({ id: 'ex-local', name: '本地动作' })
+    const localWorkout = makeWorkout({ id: 'w-local' })
+    await db.exercises.put(localExercise)
+    await db.workouts.put(localWorkout)
+
+    const backup = makeBackup({
+      exercises: [
+        localExercise,
+        makeExerciseRecord({ id: 'ex-new', name: '新动作' }),
+      ],
+      workouts: [
+        localWorkout,
+        makeWorkout({ id: 'w-new', date: '2026-12-19' }),
+      ],
+    })
+
+    const result = await mergeBackup(JSON.stringify(backup))
+    expect(result.ok).toBe(true)
+    expect(result.counts).toEqual({
+      exercisesAdded: 1,
+      plansAdded: 1,
+      workoutsAdded: 1,
+      exercisesSkipped: 1,
+      plansSkipped: 0,
+      workoutsSkipped: 1,
+    })
+    expect(await db.exercises.count()).toBe(2)
+    expect(await db.plans.count()).toBe(1)
+    expect(await db.workouts.count()).toBe(2)
+  })
+
+  it('同 id 的现有数据完全不被覆盖', async () => {
+    const renamed = makeExerciseRecord({ id: 'ex-1', name: '我改过的名字', isFavorite: true })
+    const localWorkout = makeWorkout({ id: 'w-1', note: '本地笔记' })
+    await db.exercises.put(renamed)
+    await db.workouts.put(localWorkout)
+
+    const backup = makeBackup({
+      exercises: [makeExerciseRecord({ id: 'ex-1', name: '原始名字', isFavorite: false })],
+      plans: [],
+      workouts: [makeWorkout({ id: 'w-1', note: '备份笔记', date: '2026-01-01' })],
+    })
+
+    const result = await mergeBackup(JSON.stringify(backup))
+    expect(result.ok).toBe(true)
+    const ex = await db.exercises.get('ex-1')
+    expect(ex?.name).toBe('我改过的名字')
+    expect(ex?.isFavorite).toBe(true)
+    const w = await db.workouts.get('w-1')
+    expect(w?.note).toBe('本地笔记')
+    expect(w?.date).toBe('2026-12-18')
+  })
+
+  it('校验失败时不写入任何数据', async () => {
+    await db.workouts.put(makeWorkout({ id: 'w-local' }))
+    const before = await db.workouts.count()
+    const bad = makeBackup() as unknown as Record<string, unknown>
+    ;(bad.workouts as Record<string, unknown>[])[0]!.date = '2026-02-30'
+
+    const result = await mergeBackup(JSON.stringify(bad))
+    expect(result.ok).toBe(false)
+    expect(await db.workouts.count()).toBe(before)
+  })
+
+  it('不会删除本地已有的数据', async () => {
+    await db.workouts.put(makeWorkout({ id: 'w-keep' }))
+    const backup = makeBackup({ exercises: [], plans: [], workouts: [] })
+
+    const result = await mergeBackup(JSON.stringify(backup))
+    expect(result.ok).toBe(true)
+    expect(await db.workouts.get('w-keep')).toBeDefined()
   })
 })

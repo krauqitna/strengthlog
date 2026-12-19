@@ -319,3 +319,80 @@ export async function restoreBackup(text: string): Promise<RestoreResult> {
     },
   }
 }
+
+export interface MergeResult {
+  ok: boolean
+  error?: string
+  counts?: {
+    exercisesAdded: number
+    plansAdded: number
+    workoutsAdded: number
+    exercisesSkipped: number
+    plansSkipped: number
+    workoutsSkipped: number
+  }
+}
+
+/**
+ * 从完整备份合并（与「覆盖恢复」相对）。
+ *
+ * 语义：按 id 去重，只把本地尚不存在的动作 / 计划 / 训练记录写进来。
+ * - 同 id 的现有数据一律保留，绝不覆盖任何字段（包括改名、收藏、部位、组数据）
+ * - 不删除任何现有数据
+ * - 校验不通过时一个字节都不写
+ * - 整个写入在单个事务内完成，中途失败自动回滚
+ */
+export async function mergeBackup(text: string): Promise<MergeResult> {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return { ok: false, error: 'JSON 解析失败，请确认选择的是有效的备份文件' }
+  }
+
+  const check = validateBackup(parsed)
+  if (!check.ok || !check.data) return { ok: false, error: check.error }
+
+  const data = check.data
+  const counts = {
+    exercisesAdded: 0,
+    plansAdded: 0,
+    workoutsAdded: 0,
+    exercisesSkipped: 0,
+    plansSkipped: 0,
+    workoutsSkipped: 0,
+  }
+
+  try {
+    await db.transaction('rw', db.exercises, db.plans, db.workouts, async () => {
+      const [existingExercises, existingPlans, existingWorkouts] = await Promise.all([
+        db.exercises.toArray(),
+        db.plans.toArray(),
+        db.workouts.toArray(),
+      ])
+
+      const exerciseIds = new Set(existingExercises.map((e) => e.id))
+      const planIds = new Set(existingPlans.map((p) => p.id))
+      const workoutIds = new Set(existingWorkouts.map((w) => w.id))
+
+      const newExercises = data.exercises.filter((e) => !exerciseIds.has(e.id))
+      const newPlans = data.plans.filter((p) => !planIds.has(p.id))
+      const newWorkouts = data.workouts.filter((w) => !workoutIds.has(w.id))
+
+      if (newExercises.length) await db.exercises.bulkAdd(newExercises as Exercise[])
+      if (newPlans.length) await db.plans.bulkAdd(newPlans as WorkoutPlan[])
+      if (newWorkouts.length) await db.workouts.bulkAdd(newWorkouts as Workout[])
+
+      counts.exercisesAdded = newExercises.length
+      counts.plansAdded = newPlans.length
+      counts.workoutsAdded = newWorkouts.length
+      counts.exercisesSkipped = data.exercises.length - newExercises.length
+      counts.plansSkipped = data.plans.length - newPlans.length
+      counts.workoutsSkipped = data.workouts.length - newWorkouts.length
+    })
+  } catch (e) {
+    return { ok: false, error: `合并写入数据库失败：${e instanceof Error ? e.message : String(e)}` }
+  }
+
+  return { ok: true, counts }
+}
