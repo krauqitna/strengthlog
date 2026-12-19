@@ -1,14 +1,22 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Icon } from '../components/Icon'
-import { ConfirmDialog, EmptyState } from '../components/Common'
+import { ConfirmDialog, EmptyState, Modal } from '../components/Common'
 import { ExercisePicker } from '../components/ExercisePicker'
 import { SetRow } from '../components/SetRow'
 import { useApp } from '../context/AppContext'
 import { createSet, createSets, createWorkoutExercise } from '../lib/factories'
 import { fmtNum } from '../lib/utils'
 import { hasSetData, workoutSets, workoutVolume } from '../lib/stats'
-import type { Workout, WorkoutExercise, WorkoutSet } from '../types'
+import {
+  deleteSetAt,
+  moveExercise,
+  removeExerciseAt,
+  renameExerciseInWorkout,
+  updateSet,
+  validateWorkoutForSave,
+} from '../lib/workoutEdit'
+import type { Workout, WorkoutSet } from '../types'
 
 export function WorkoutDetailPage() {
   const { id } = useParams()
@@ -19,7 +27,9 @@ export function WorkoutDetailPage() {
   const [workout, setWorkout] = useState<Workout | null>(original ?? null)
   const [editing, setEditing] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [renameIndex, setRenameIndex] = useState<number | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [validationErrors, setValidationErrors] = useState<string[]>([])
 
   useEffect(() => {
     if (!workout && original) setWorkout(original)
@@ -30,66 +40,33 @@ export function WorkoutDetailPage() {
   }
   if (!workout) return null
 
-  function patch(patch: Partial<Workout>) {
-    setWorkout((prev) => (prev ? { ...prev, ...patch } : prev))
-  }
-
-  function patchExercise(index: number, p: Partial<WorkoutExercise>) {
-    setWorkout((prev) => prev ? {
-      ...prev,
-      exercises: prev.exercises.map((ex, i) => (i === index ? { ...ex, ...p } : ex)),
-    } : prev)
-  }
-
-  function patchSet(exIndex: number, setIndex: number, p: Partial<WorkoutSet>) {
-    setWorkout((prev) => prev ? {
-      ...prev,
-      exercises: prev.exercises.map((ex, i) =>
-        i === exIndex
-          ? { ...ex, sets: ex.sets.map((s, j) => (j === setIndex ? { ...s, ...p } : s)) }
-          : ex,
-      ),
-    } : prev)
+  function patch(p: Partial<Workout>) {
+    setWorkout((prev) => (prev ? { ...prev, ...p } : prev))
   }
 
   function addSet(exIndex: number) {
-    setWorkout((prev) => prev ? {
-      ...prev,
-      exercises: prev.exercises.map((ex, i) => {
-        if (i !== exIndex) return ex
-        const last = [...ex.sets].reverse().find(hasSetData)
-        return {
-          ...ex,
-          sets: [...ex.sets, createSet({ weight: last?.weight ?? null, reps: last?.reps ?? null, rir: last?.rir ?? null })],
-        }
-      }),
-    } : prev)
-  }
-
-  function deleteSet(exIndex: number, setIndex: number) {
-    setWorkout((prev) => prev ? {
-      ...prev,
-      exercises: prev.exercises.map((ex, i) =>
-        i === exIndex ? { ...ex, sets: ex.sets.filter((_, j) => j !== setIndex) } : ex,
-      ),
-    } : prev)
+    setWorkout((prev) => {
+      if (!prev) return prev
+      const ex = prev.exercises[exIndex]
+      const last = [...ex.sets].reverse().find(hasSetData)
+      return {
+        ...prev,
+        exercises: prev.exercises.map((e, i) =>
+          i === exIndex
+            ? { ...e, sets: [...e.sets, createSet({ weight: last?.weight ?? null, reps: last?.reps ?? null, rir: last?.rir ?? null })] }
+            : e,
+        ),
+      }
+    })
   }
 
   function copyPrevious(exIndex: number, setIndex: number) {
     if (setIndex === 0) return
-    setWorkout((prev) => prev ? {
-      ...prev,
-      exercises: prev.exercises.map((ex, i) => {
-        if (i !== exIndex) return ex
-        const src = ex.sets[setIndex - 1]
-        return {
-          ...ex,
-          sets: ex.sets.map((s, j) =>
-            j === setIndex ? createSet({ weight: src.weight, reps: src.reps, rir: src.rir }) : s,
-          ),
-        }
-      }),
-    } : prev)
+    setWorkout((prev) => {
+      if (!prev) return prev
+      const src = prev.exercises[exIndex].sets[setIndex - 1]
+      return updateSet(prev, exIndex, setIndex, { weight: src.weight, reps: src.reps, rir: src.rir })
+    })
   }
 
   function addExercise(exerciseId: string) {
@@ -107,15 +84,23 @@ export function WorkoutDetailPage() {
 
   async function handleSave() {
     if (!workout) return
-    const saved: Workout = { ...workout, updatedAt: Date.now() }
-    await saveWorkout(saved)
+    const errors = validateWorkoutForSave(workout)
+    setValidationErrors(errors)
+    if (errors.length > 0) {
+      notify(`保存失败：${errors[0]}`, 'error')
+      return
+    }
+    // putWorkout 使用同一 id 覆盖，不会产生重复记录
+    await saveWorkout({ ...workout, updatedAt: Date.now() })
     setEditing(false)
-    notify('修改已保存', 'success')
+    setValidationErrors([])
+    notify('修改已保存，统计数据已更新', 'success')
   }
 
   function handleCancel() {
     if (original) setWorkout(original)
     setEditing(false)
+    setValidationErrors([])
   }
 
   return (
@@ -149,24 +134,63 @@ export function WorkoutDetailPage() {
         </div>
       </div>
 
+      {validationErrors.length > 0 && (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+          <p className="font-bold">请先修正以下问题：</p>
+          <ul className="mt-1 list-inside list-disc space-y-0.5">
+            {validationErrors.slice(0, 6).map((e, i) => <li key={i}>{e}</li>)}
+            {validationErrors.length > 6 && <li>…还有 {validationErrors.length - 6} 项</li>}
+          </ul>
+        </div>
+      )}
+
       {workout.exercises.map((ex, exIndex) => (
         <section key={`${ex.exerciseId}-${exIndex}`} className="card p-3.5">
           <div className="mb-3 flex items-center gap-2">
             <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-600 text-xs font-bold text-white">{exIndex + 1}</span>
             <button
-              onClick={() => navigate(`/exercise/${encodeURIComponent(ex.exerciseName)}`)}
-              className="min-w-0 flex-1 truncate text-left font-bold text-slate-800 hover:text-brand-700"
+              onClick={() => !editing && navigate(`/exercise/${encodeURIComponent(ex.exerciseName)}`)}
+              className="min-w-0 flex-1 truncate text-left font-bold text-slate-800"
             >
               {ex.exerciseName}
             </button>
             {editing && (
-              <button
-                onClick={() => patchExercise(exIndex, { sets: [] })}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                title="移除动作"
-              >
-                <Icon name="trash" className="h-4 w-4" />
-              </button>
+              <>
+                <button
+                  onClick={() => setRenameIndex(exIndex)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-brand-50 hover:text-brand-600"
+                  title="更换动作"
+                  aria-label="更换动作"
+                >
+                  <Icon name="edit" className="h-4 w-4" />
+                </button>
+                <button
+                  onClick={() => setWorkout((prev) => prev ? { ...prev, exercises: moveExercise(prev.exercises, exIndex, -1) } : prev)}
+                  disabled={exIndex === 0}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 disabled:opacity-30"
+                  title="上移"
+                  aria-label="上移动作"
+                >
+                  <Icon name="arrowUp" className="h-4 w-4" />
+                </button>
+                <button
+                  onClick={() => setWorkout((prev) => prev ? { ...prev, exercises: moveExercise(prev.exercises, exIndex, 1) } : prev)}
+                  disabled={exIndex === workout.exercises.length - 1}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 disabled:opacity-30"
+                  title="下移"
+                  aria-label="下移动作"
+                >
+                  <Icon name="arrowDown" className="h-4 w-4" />
+                </button>
+                <button
+                  onClick={() => setWorkout((prev) => prev ? { ...prev, exercises: removeExerciseAt(prev.exercises, exIndex) } : prev)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                  title="移除动作"
+                  aria-label="移除动作"
+                >
+                  <Icon name="trash" className="h-4 w-4" />
+                </button>
+              </>
             )}
           </div>
 
@@ -177,8 +201,8 @@ export function WorkoutDetailPage() {
                   key={set.id}
                   set={set}
                   index={setIndex}
-                  onChange={(p) => patchSet(exIndex, setIndex, p)}
-                  onDelete={() => deleteSet(exIndex, setIndex)}
+                  onChange={(p: Partial<WorkoutSet>) => setWorkout((prev) => prev ? updateSet(prev, exIndex, setIndex, p) : prev)}
+                  onDelete={() => setWorkout((prev) => prev ? deleteSetAt(prev, exIndex, setIndex) : prev)}
                   onCopy={() => copyPrevious(exIndex, setIndex)}
                 />
               ))}
@@ -215,7 +239,6 @@ export function WorkoutDetailPage() {
         </button>
       )}
 
-      {/* 操作栏 */}
       <div className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur md:sticky md:bottom-0">
         <div className="mx-auto flex max-w-5xl gap-2">
           {editing ? (
@@ -250,6 +273,29 @@ export function WorkoutDetailPage() {
       </div>
 
       <ExercisePicker open={pickerOpen} onClose={() => setPickerOpen(false)} onSelect={(e) => addExercise(e.id)} />
+
+      {/* 更换某个动作：从动作库选一个，仅改当前记录内的这组动作名与 id */}
+      <Modal open={renameIndex !== null} onClose={() => setRenameIndex(null)} title="更换动作" size="lg">
+        <div className="divide-y divide-slate-100">
+          {exercises.map((e) => (
+            <button
+              key={e.id}
+              onClick={() => {
+                if (renameIndex !== null) {
+                  setWorkout((prev) => prev ? renameExerciseInWorkout(prev, renameIndex, e.name, e.id) : prev)
+                }
+                setRenameIndex(null)
+              }}
+              className="flex w-full items-center gap-2 py-2.5 text-left"
+            >
+              <Icon name="dumbbell" className="h-4 w-4 text-slate-400" />
+              <span className="flex-1 text-sm text-slate-700">{e.name}</span>
+              <Icon name="chevronRight" className="h-4 w-4 text-slate-300" />
+            </button>
+          ))}
+        </div>
+      </Modal>
+
       <ConfirmDialog
         open={confirmDelete}
         title="删除训练记录"

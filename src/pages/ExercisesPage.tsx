@@ -2,30 +2,42 @@ import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Icon } from '../components/Icon'
 import { ConfirmDialog, EmptyState } from '../components/Common'
+import { ExerciseEditor } from '../components/ExerciseEditor'
 import { useApp } from '../context/AppContext'
 import { computeExerciseUsage } from '../db/queries'
-import type { Exercise, ExerciseKind } from '../types'
+import { countWorkoutsReferencing } from '../lib/exerciseMutations'
+import { exerciseMatchesCategory, MUSCLE_CATEGORIES, type MuscleCategory } from '../lib/muscleCategories'
+import type { Exercise, ExerciseKind, MuscleGroup } from '../types'
 import { uid } from '../lib/utils'
 
 export function ExercisesPage() {
   const navigate = useNavigate()
-  const { exercises, workouts, saveExercise, deleteExercise, toggleFavorite, notify } = useApp()
+  const { exercises, workouts, saveExercise, saveExerciseSynced, deleteExercise, toggleFavorite, notify } = useApp()
   const [query, setQuery] = useState('')
+  const [category, setCategory] = useState<MuscleCategory>('全部')
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
   const [group, setGroup] = useState('')
   const [kind, setKind] = useState<ExerciseKind>('力量')
   const [toDelete, setToDelete] = useState<Exercise | null>(null)
+  const [editing, setEditing] = useState<Exercise | null>(null)
 
   const usage = useMemo(() => computeExerciseUsage(workouts), [workouts])
   const usageMap = useMemo(() => new Map(usage.map((u) => [u.name, u])), [usage])
 
-  const filtered = exercises.filter(
-    (e) =>
-      !query.trim() ||
-      e.name.toLowerCase().includes(query.trim().toLowerCase()) ||
-      e.muscleGroup.toLowerCase().includes(query.trim().toLowerCase()),
-  )
+  const filtered = exercises.filter((e) => {
+    // 部位大类筛选（默认"全部"不过滤）
+    if (!exerciseMatchesCategory(e, category)) return false
+    const q = query.trim().toLowerCase()
+    if (!q) return true
+    return (
+      e.name.toLowerCase().includes(q) ||
+      e.muscleGroup.toLowerCase().includes(q) ||
+      (e.aliases ?? []).some((a) => a.toLowerCase().includes(q)) ||
+      (e.primaryMuscles ?? []).some((m) => m.toLowerCase().includes(q)) ||
+      (e.secondaryMuscles ?? []).some((m) => m.toLowerCase().includes(q))
+    )
+  })
   const favorites = filtered.filter((e) => e.isFavorite)
   const others = filtered.filter((e) => !e.isFavorite)
 
@@ -47,12 +59,36 @@ export function ExercisesPage() {
       isFavorite: true,
       isCustom: true,
       createdAt: Date.now(),
+      primaryMuscles: [],
+      secondaryMuscles: [],
+      aliases: [],
     }
     await saveExercise(exercise)
     setName('')
     setGroup('')
     setAdding(false)
     notify(`已添加「${clean}」`, 'success')
+  }
+
+  async function handleSaveEdit(next: Exercise) {
+    const old = editing
+    if (!old) return
+    const result = await saveExerciseSynced(next, old.name)
+    setEditing(null)
+    if (result.renamedWorkouts > 0) {
+      notify(`已保存，并同步更新 ${result.renamedWorkouts} 条历史记录的动作名称`, 'success')
+    } else {
+      notify('动作信息已保存', 'success')
+    }
+  }
+
+  function muscleLabel(e: Exercise): string {
+    const p = (e.primaryMuscles ?? []) as MuscleGroup[]
+    const s = (e.secondaryMuscles ?? []) as MuscleGroup[]
+    if (p.length === 0 && s.length === 0) return e.muscleGroup
+    const main = p.length ? `主:${p.join('、')}` : ''
+    const sec = s.length ? `次:${s.join('、')}` : ''
+    return [main, sec].filter(Boolean).join('  ')
   }
 
   function renderItem(e: Exercise) {
@@ -69,11 +105,19 @@ export function ExercisesPage() {
           <span className="min-w-0">
             <span className="block truncate text-sm font-semibold text-slate-800">{e.name}</span>
             <span className="block text-xs text-slate-500">
-              {e.muscleGroup} · {e.kind}
+              {muscleLabel(e)} · {e.kind}
               {stat && <span className="ml-1 text-brand-600">· {stat.sets} 组</span>}
               {e.isCustom && <span className="ml-1 text-slate-400">· 自定义</span>}
             </span>
           </span>
+        </button>
+        <button
+          onClick={() => setEditing(e)}
+          className="rounded-lg p-2 text-slate-400 hover:bg-brand-50 hover:text-brand-600"
+          aria-label="编辑动作"
+          title="编辑动作名称与部位"
+        >
+          <Icon name="edit" className="h-4 w-4" />
         </button>
         <button
           onClick={() => toggleFavorite(e.id, !e.isFavorite)}
@@ -113,6 +157,23 @@ export function ExercisesPage() {
         </button>
       </div>
 
+      {/* 部位大类筛选：手机端横向滑动，默认"全部" */}
+      <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+        {MUSCLE_CATEGORIES.map((c) => (
+          <button
+            key={c}
+            onClick={() => setCategory(c)}
+            className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+              category === c
+                ? 'bg-brand-600 text-white shadow-sm'
+                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            {c}
+          </button>
+        ))}
+      </div>
+
       {adding && (
         <div className="card space-y-3 border-brand-200 bg-brand-50/40 p-4">
           <p className="text-xs font-semibold text-brand-800">添加自定义动作（会自动收藏）</p>
@@ -132,12 +193,18 @@ export function ExercisesPage() {
       )}
 
       {filtered.length === 0 && (
-        <EmptyState icon="star" title="没有找到动作" description="换个关键词试试，或添加自定义动作。" />
+        <EmptyState
+          icon="star"
+          title="没有找到动作"
+          description={category === '全部' ? '换个关键词试试，或添加自定义动作。' : `「${category}」分类下没有动作，试试切换分类或清除搜索词。`}
+        />
       )}
 
       {favorites.length > 0 && (
         <section>
-          <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">收藏动作</h3>
+          <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">
+            {category === '全部' ? '收藏动作' : `收藏 · ${category}`}
+          </h3>
           <div className="space-y-2">{favorites.map(renderItem)}</div>
         </section>
       )}
@@ -145,18 +212,20 @@ export function ExercisesPage() {
       {others.length > 0 && (
         <section>
           <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-400">
-            {query ? '搜索结果' : '全部动作'}
+            {query ? '搜索结果' : category === '全部' ? '全部动作' : `${category} · 动作`}
           </h3>
           <div className="space-y-2">{others.map(renderItem)}</div>
         </section>
       )}
 
-      <p className="pt-2 text-center text-[11px] text-slate-400">共 {exercises.length} 个动作 · 点击动作查看历史分析</p>
+      <p className="pt-2 text-center text-[11px] text-slate-400">
+        显示 {filtered.length} / {exercises.length} 个动作 · 点击动作查看历史分析
+      </p>
 
       <ConfirmDialog
         open={Boolean(toDelete)}
         title="删除自定义动作"
-        message={<>确定从动作库删除「{toDelete?.name}」吗？<br />已保存的训练记录不会受影响（记录中保存的是名称快照）。</>}
+        message={<>确定从动作库删除「{toDelete?.name}」吗？<br />已保存的训练记录不受影响（记录按动作 ID 与名称快照独立保存）。</>}
         confirmText="删除"
         danger
         onCancel={() => setToDelete(null)}
@@ -167,6 +236,14 @@ export function ExercisesPage() {
           }
           setToDelete(null)
         }}
+      />
+
+      <ExerciseEditor
+        open={Boolean(editing)}
+        exercise={editing}
+        referencedCount={editing ? countWorkoutsReferencing(workouts, editing.id) : 0}
+        onClose={() => setEditing(null)}
+        onSave={(next) => void handleSaveEdit(next)}
       />
     </div>
   )

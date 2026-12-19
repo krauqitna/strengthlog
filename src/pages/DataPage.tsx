@@ -2,8 +2,10 @@ import { useRef, useState } from 'react'
 import { Icon } from '../components/Icon'
 import { ConfirmDialog, Modal } from '../components/Common'
 import { useApp } from '../context/AppContext'
-import { exportBackup, restoreBackup, validateBackup, type ValidationResult } from '../lib/backup'
+import { buildBackupPayload, exportBackup, restoreBackup, validateBackup, type ValidationResult } from '../lib/backup'
 import { buildImportWorkout, parseImport } from '../lib/importWorkout'
+import { serializeWorkoutsExport } from '../lib/workoutsExport'
+import { copyTextToClipboard } from '../lib/clipboard'
 import { fmtNum } from '../lib/utils'
 import { workoutSets, workoutVolume } from '../lib/stats'
 import type { ImportPreview } from '../types'
@@ -44,6 +46,10 @@ export function DataPage() {
   const [importing, setImporting] = useState(false)
   const [showFormat, setShowFormat] = useState(false)
 
+  // 剪贴板导出（失败时的手动复制降级）
+  const [fallbackText, setFallbackText] = useState<string | null>(null)
+  const [fallbackTitle, setFallbackTitle] = useState('手动复制')
+
   const completed = workouts.filter((w) => w.status === 'completed')
   const totalVolume = completed.reduce((s, w) => s + workoutVolume(w), 0)
 
@@ -54,6 +60,40 @@ export function DataPage() {
     } catch (e) {
       notify(`导出失败：${e instanceof Error ? e.message : String(e)}`, 'error')
     }
+  }
+
+  /** 通用复制：成功提示；失败则打开可手动复制的文本域降级 */
+  async function copyOut(text: string, successMsg: string, title: string) {
+    const result = await copyTextToClipboard(text)
+    if (result.ok) {
+      notify(successMsg, 'success')
+    } else {
+      setFallbackTitle(title)
+      setFallbackText(text)
+      notify(`${result.error ?? '无法自动复制'}，请手动复制下方文本`, 'error')
+    }
+  }
+
+  async function handleCopyFullBackup() {
+    try {
+      const payload = await buildBackupPayload()
+      await copyOut(
+        JSON.stringify(payload, null, 2),
+        `已复制完整 JSON（${payload.workouts.length} 条训练记录）到剪贴板`,
+        '手动复制完整备份 JSON',
+      )
+    } catch (e) {
+      notify(`生成备份失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+    }
+  }
+
+  function handleCopyWorkouts() {
+    const text = serializeWorkoutsExport(workouts)
+    void copyOut(
+      text,
+      `已复制 ${workouts.length} 条训练记录 JSON 到剪贴板`,
+      '手动复制训练记录 JSON',
+    )
   }
 
   async function handleFile(file: File | undefined) {
@@ -163,7 +203,7 @@ export function DataPage() {
         </div>
         <div className="flex flex-col gap-2 sm:flex-row">
           <button className="btn-primary flex-1" onClick={() => void handleExport()}>
-            <Icon name="download" className="h-4 w-4" /> 导出全部数据
+            <Icon name="download" className="h-4 w-4" /> 导出全部数据（文件）
           </button>
           <button className="btn-secondary flex-1" onClick={() => fileRef.current?.click()}>
             <Icon name="upload" className="h-4 w-4" /> 从备份文件恢复
@@ -176,6 +216,17 @@ export function DataPage() {
             onChange={(e) => void handleFile(e.target.files?.[0])}
           />
         </div>
+        <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+          <button className="btn-secondary flex-1" onClick={() => void handleCopyFullBackup()}>
+            <Icon name="copy" className="h-4 w-4" /> 复制完整 JSON 到剪贴板
+          </button>
+          <button className="btn-secondary flex-1" onClick={handleCopyWorkouts}>
+            <Icon name="clipboard" className="h-4 w-4" /> 复制训练记录 JSON
+          </button>
+        </div>
+        <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+          「复制完整 JSON」包含动作库、计划和全部训练记录，可用于完整备份；「复制训练记录 JSON」只含训练记录，可粘贴回本页导入。复制失败时会显示可手动复制的文本。
+        </p>
         <p className="mt-3 rounded-lg bg-amber-50 p-2.5 text-[11px] leading-relaxed text-amber-800">
           <Icon name="warning" className="mr-1 inline h-3.5 w-3.5" />
           恢复会先校验文件，确认后覆盖当前全部数据。恢复前应用会提示确认；校验不通过的文件不会被写入。
@@ -350,6 +401,27 @@ export function DataPage() {
           <li>· <code className="text-brand-700">weight / reps</code> 至少填一个，rir 可选</li>
           <li>· 一次可导入多个动作、多个组；只新增一条训练记录，不覆盖已有内容</li>
         </ul>
+      </Modal>
+
+      {/* 剪贴板复制失败时的手动复制降级 */}
+      <Modal
+        open={fallbackText !== null}
+        onClose={() => setFallbackText(null)}
+        title={fallbackTitle}
+        size="lg"
+        footer={
+          <div className="flex justify-end">
+            <button className="btn-primary" onClick={() => setFallbackText(null)}>完成</button>
+          </div>
+        }
+      >
+        <p className="mb-2 text-xs text-slate-600">自动复制不可用，请点下方文本框后长按/全选手动复制：</p>
+        <textarea
+          readOnly
+          className="input h-64 resize-y font-mono text-[11px] leading-relaxed"
+          value={fallbackText ?? ''}
+          onFocus={(e) => e.currentTarget.select()}
+        />
       </Modal>
     </div>
   )

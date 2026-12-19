@@ -1,6 +1,7 @@
 import { db } from './database'
 import type { Exercise, Workout, WorkoutPlan, WorkoutSet } from '../types'
 import { isCompletedSet, isCompletedWorkout } from '../lib/workoutRules'
+import { renameExerciseInData } from '../lib/exerciseMutations'
 
 // ============ 动作库 ============
 
@@ -19,6 +20,40 @@ export async function removeExercise(id: string): Promise<void> {
 /** 收藏 / 取消收藏 */
 export async function toggleFavorite(id: string, favorite: boolean): Promise<void> {
   await db.exercises.update(id, { isFavorite: favorite })
+}
+
+/**
+ * 保存动作信息（名称、部位、别名）。名称变化时，在同一个事务里同步所有历史记录
+ * 与计划里引用该 id 的名称快照——只改名称字符串，训练数据原样保留。
+ */
+export async function saveExerciseWithSync(
+  exercise: Exercise,
+  oldName: string,
+): Promise<{ renamedWorkouts: number }> {
+  const nameChanged = oldName.trim() !== exercise.name.trim()
+  await db.transaction('rw', db.exercises, db.plans, db.workouts, async () => {
+    await db.exercises.put(exercise)
+    if (!nameChanged) return
+    const [plans, workouts] = await Promise.all([
+      db.plans.toArray(),
+      db.workouts.toArray(),
+    ])
+    const synced = renameExerciseInData(
+      [exercise],
+      plans,
+      workouts,
+      exercise.id,
+      exercise.name,
+    )
+    await Promise.all(
+      synced.workouts.map((w) => db.workouts.update(w.id, { exercises: w.exercises })),
+    )
+  })
+  const workouts = await db.workouts.toArray()
+  const renamedWorkouts = nameChanged
+    ? workouts.filter((w) => w.exercises.some((ex) => ex.exerciseId === exercise.id)).length
+    : 0
+  return { renamedWorkouts }
 }
 
 // ============ 训练计划 ============

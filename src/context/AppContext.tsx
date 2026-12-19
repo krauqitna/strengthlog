@@ -7,6 +7,7 @@ import {
   getAllWorkouts,
   putExercise,
   removeExercise,
+  saveExerciseWithSync,
   putPlan,
   removePlan,
   putWorkout,
@@ -31,6 +32,8 @@ interface AppContextValue {
   activeWorkoutId: string | null
   setActiveWorkoutId: (id: string | null) => void
   saveExercise: (e: Exercise) => Promise<void>
+  /** 保存动作信息；改名时同步历史记录快照，返回受影响记录数 */
+  saveExerciseSynced: (e: Exercise, oldName: string) => Promise<{ renamedWorkouts: number }>
   deleteExercise: (id: string) => Promise<void>
   toggleFavorite: (id: string, value: boolean) => Promise<void>
   savePlan: (p: WorkoutPlan) => Promise<void>
@@ -99,6 +102,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       activeWorkoutId,
       setActiveWorkoutId,
       saveExercise: putExercise,
+      saveExerciseSynced: saveExerciseWithSync,
       deleteExercise: removeExercise,
       toggleFavorite: dbToggleFavorite,
       savePlan: putPlan,

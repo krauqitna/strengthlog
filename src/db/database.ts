@@ -1,6 +1,6 @@
 import Dexie, { type Table } from 'dexie'
 import type { Exercise, Workout, WorkoutPlan } from '../types'
-import { buildInitialExercises } from '../data/seed'
+import { buildAddedExercises, buildInitialExercises } from '../data/seed'
 
 /**
  * 本地数据库。所有数据只存在于当前浏览器/设备的 IndexedDB 中。
@@ -20,10 +20,46 @@ class AppDatabase extends Dexie {
     super('StrengthLogDB')
 
     this.version(1).stores({
-      // 索引 id 为主键；其余为可查询字段
       exercises: 'id, name, isFavorite, createdAt',
       plans: 'id, name, updatedAt',
       workouts: 'id, date, planId, status, createdAt',
+    })
+
+    // v2：动作库扩充与部位标签。
+    // - 表结构未变，只新增可选字段，因此 stores 保持一致。
+    // - 为老库补齐新增动作（不覆盖已有动作，收藏与自定义改名都保留）。
+    // - 为原 16 个动作补上统一部位标签；已有同名动作的自定义改动不被覆盖。
+    this.version(2).stores({
+      exercises: 'id, name, isFavorite, createdAt',
+      plans: 'id, name, updatedAt',
+      workouts: 'id, date, planId, status, createdAt',
+    }).upgrade(async (tx) => {
+      const table = tx.table('exercises')
+
+      // 1) 补齐新增动作：只添加 id 不存在的，绝不覆盖用户已有数据
+      const added = buildAddedExercises()
+      const existingIds = new Set((await table.toArray()).map((e) => e.id))
+      const toAdd = added.filter((e) => !existingIds.has(e.id))
+      if (toAdd.length) await table.bulkAdd(toAdd)
+
+      // 2) 为已有种子动作补部位标签（仅在字段缺失时补，不覆盖用户改过的关联）
+      const seedById = new Map(buildInitialExercises().map((e) => [e.id, e]))
+      const all = await table.toArray()
+      for (const ex of all) {
+        const seed = seedById.get(ex.id)
+        if (!seed) continue
+        const needPatch =
+          ex.primaryMuscles === undefined ||
+          ex.secondaryMuscles === undefined ||
+          ex.aliases === undefined
+        if (needPatch) {
+          await table.update(ex.id, {
+            primaryMuscles: ex.primaryMuscles ?? seed.primaryMuscles,
+            secondaryMuscles: ex.secondaryMuscles ?? seed.secondaryMuscles,
+            aliases: ex.aliases ?? seed.aliases,
+          })
+        }
+      }
     })
 
     // 仅当数据库第一次创建（全新安装）时写入初始动作库。

@@ -14,15 +14,37 @@ export type ExerciseKind = '力量' | '有氧' | '核心' | '灵活性' | '其�
 /** 允许的动作类型取值（运行时校验与 UI 下拉共用，避免两处不一致） */
 export const EXERCISE_KINDS: readonly ExerciseKind[] = ['力量', '有氧', '核心', '灵活性', '其他']
 
+/**
+ * 身体部位标签：简单直观的区域划分，不涉及具体肌肉学名称。
+ * 一个动作可关联多个：primaryMuscles 为主要训练部位，secondaryMuscles 为次要参与部位。
+ * 全部动作共用这一套标签，避免同义标签重复。
+ */
+export const MUSCLE_GROUPS = [
+  '上胸', '中胸', '下胸',
+  '肩前束', '肩中束', '肩后束',
+  '大臂', '前臂',
+  '上背', '下背', '背阔',
+  '臀', '侧臀', '腿', '小腿',
+  '腹部', '腰部',
+] as const
+export type MuscleGroup = (typeof MUSCLE_GROUPS)[number]
+
 /** 动作库中的动作（字典表） */
 export interface Exercise {
   id: string
   name: string
+  /** 兼容旧字段：早期版本的自由文本肌群描述，新版本 UI 主要用下面的部位数组 */
   muscleGroup: string
   kind: ExerciseKind
   isFavorite: boolean
   isCustom: boolean
   createdAt: number
+  /** 主要训练部位（v2 新增，可选以兼容旧数据） */
+  primaryMuscles?: MuscleGroup[]
+  /** 次要参与部位（v2 新增，可选以兼容旧数据） */
+  secondaryMuscles?: MuscleGroup[]
+  /** 英文名称 / 搜索别名（可选，用于辅助搜索） */
+  aliases?: string[]
 }
 
 /** 训练计划里的一个动作模板：只存目标，不存实际成绩 */
@@ -130,4 +152,16 @@ export interface ImportPreview {
   matchedExerciseIds: (string | null)[]
   errors: string[]
   warnings: string[]
+}
+
+/**
+ * 训练记录导出文件：复用 ImportedWorkout（剪贴板导入格式），使导出结果可原样再导入。
+ * 与完整备份（BackupFile）是两种不同用途的格式，互不冲突。
+ */
+export interface WorkoutsExportFile {
+  schemaVersion: number
+  type: 'workouts'
+  exportedAt: string
+  app: string
+  workouts: ImportedWorkout[]
 }

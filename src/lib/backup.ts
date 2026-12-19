@@ -1,6 +1,7 @@
 import { db } from '../db/database'
 import {
   EXERCISE_KINDS,
+  MUSCLE_GROUPS,
   SCHEMA_VERSION,
   WORKOUT_STATUSES,
 } from '../types'
@@ -45,6 +46,28 @@ function validateExercise(value: unknown, path: string): string | null {
   if (typeof value.isFavorite !== 'boolean') return `${path}.isFavorite：必须是布尔值`
   if (typeof value.isCustom !== 'boolean') return `${path}.isCustom：必须是布尔值`
   if (!isNonNegativeNumber(value.createdAt)) return `${path}.createdAt：必须是有限的非负数值`
+  // v2 新增字段：可选，缺失视为旧版本数据；存在时必须类型正确
+  const muscleErr = validateMuscleGroups(value.primaryMuscles, `${path}.primaryMuscles`)
+  if (muscleErr) return muscleErr
+  const secondaryErr = validateMuscleGroups(value.secondaryMuscles, `${path}.secondaryMuscles`)
+  if (secondaryErr) return secondaryErr
+  if (value.aliases !== undefined) {
+    if (!Array.isArray(value.aliases) || value.aliases.some((a) => typeof a !== 'string')) {
+      return `${path}.aliases：必须是字符串数组`
+    }
+  }
+  return null
+}
+
+/** 部位数组可选校验：undefined 兼容旧数据；存在时必须是合法标签数组 */
+function validateMuscleGroups(value: unknown, path: string): string | null {
+  if (value === undefined) return null
+  if (!Array.isArray(value)) return `${path}：必须是数组`
+  for (const item of value) {
+    if (!isOneOf(item, MUSCLE_GROUPS)) {
+      return `${path}：包含未知部位标签（${String(item)}）`
+    }
+  }
   return null
 }
 
@@ -220,14 +243,14 @@ export function validateBackup(raw: unknown): ValidationResult {
   return { ok: true, data: raw as unknown as BackupFile }
 }
 
-/** 导出全部数据为 JSON 文件（不影响原数据） */
-export async function exportBackup(): Promise<{ fileName: string; workoutCount: number }> {
+/** 读取当前全部数据并生成完整备份对象（导出文件与剪贴板复制共用） */
+export async function buildBackupPayload(): Promise<BackupFile> {
   const [exercises, plans, workouts] = await Promise.all([
     db.exercises.toArray(),
     db.plans.toArray(),
     db.workouts.toArray(),
   ])
-  const payload: BackupFile = {
+  return {
     schemaVersion: SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
     app: APP_TAG,
@@ -235,6 +258,12 @@ export async function exportBackup(): Promise<{ fileName: string; workoutCount: 
     plans,
     workouts,
   }
+}
+
+/** 导出全部数据为 JSON 文件（不影响原数据） */
+export async function exportBackup(): Promise<{ fileName: string; workoutCount: number }> {
+  const payload = await buildBackupPayload()
+  const { workouts } = payload
   const fileName = `${safeFileName('力量训练备份')}-${new Date().toISOString().slice(0, 10)}.json`
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
   const url = URL.createObjectURL(blob)

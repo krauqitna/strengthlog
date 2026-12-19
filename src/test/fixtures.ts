@@ -40,11 +40,14 @@ export function makeExerciseRecord(partial: Partial<Exercise> = {}): Exercise {
   return {
     id: nextId('exercise'),
     name: '哑铃卧推',
-    muscleGroup: '胸',
+    muscleGroup: '中胸',
     kind: '力量',
     isFavorite: false,
     isCustom: false,
     createdAt: 1000,
+    primaryMuscles: ['中胸'],
+    secondaryMuscles: ['大臂'],
+    aliases: [],
     ...partial,
   }
 }

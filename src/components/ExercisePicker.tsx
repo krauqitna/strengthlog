@@ -64,7 +64,8 @@ export function ExercisePicker({
       return exercises.filter(
         (e) =>
           e.name.toLowerCase().includes(q) ||
-          e.muscleGroup.toLowerCase().includes(q),
+          e.muscleGroup.toLowerCase().includes(q) ||
+          (e.aliases ?? []).some((a) => a.toLowerCase().includes(q)),
       )
     }
     if (tab === 'favorite') return exercises.filter((e) => e.isFavorite)
@@ -101,6 +102,9 @@ export function ExercisePicker({
       isFavorite: true,
       isCustom: true,
       createdAt: Date.now(),
+      primaryMuscles: [],
+      secondaryMuscles: [],
+      aliases: [],
     }
     await saveExercise(exercise)
     setNewName('')
