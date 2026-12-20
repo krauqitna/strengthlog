@@ -201,9 +201,13 @@ function serveStatic(req, res, pathname, origin) {
   }
   const ext = path.extname(target).toLowerCase()
   const body = fs.readFileSync(target)
+  // 关键：sw.js 与 index.html 必须每次都重新校验，否则手机上的旧 Service Worker
+  // 会一直缓存旧页面（引用已被新构建删除的 JS hash）导致白屏。
+  const mustRevalidate = target.endsWith('sw.js') || ext === '.html'
   res.writeHead(200, {
     'Content-Type': MIME[ext] || 'application/octet-stream',
     'Content-Length': body.length,
+    ...(mustRevalidate ? { 'Cache-Control': 'no-cache, no-store, must-revalidate' } : {}),
     ...corsHeaders(origin),
   })
   res.end(body)

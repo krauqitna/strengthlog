@@ -36,6 +36,20 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        // 重新构建后旧 HTML 引用的 JS hash 已被删除，若继续用缓存的旧 HTML 会白屏。
+        // 清理过期缓存，并让页面导航优先走网络，离线时再回退到 precache 的 index.html。
+        cleanupOutdatedCaches: true,
+        navigateFallback: './index.html',
+        runtimeCaching: [
+          {
+            urlPattern: ({ request }: { request: Request }) => request.mode === 'navigate',
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'strengthlog-navigation',
+              networkTimeoutSeconds: 3,
+            },
+          },
+        ],
       },
       devOptions: {
         enabled: false,
