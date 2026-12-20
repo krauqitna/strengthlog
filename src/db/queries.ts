@@ -2,6 +2,7 @@ import { db } from './database'
 import type { Exercise, Workout, WorkoutPlan, WorkoutSet } from '../types'
 import { isCompletedSet, isCompletedWorkout } from '../lib/workoutRules'
 import { renameExerciseInData } from '../lib/exerciseMutations'
+import { addTombstone } from '../lib/sync'
 
 // ============ 动作库 ============
 
@@ -10,16 +11,17 @@ export async function getAllExercises(): Promise<Exercise[]> {
 }
 
 export async function putExercise(exercise: Exercise): Promise<void> {
-  await db.exercises.put(exercise)
+  await db.exercises.put({ ...exercise, updatedAt: Date.now() })
 }
 
 export async function removeExercise(id: string): Promise<void> {
   await db.exercises.delete(id)
+  addTombstone('exercise', id)
 }
 
 /** 收藏 / 取消收藏 */
 export async function toggleFavorite(id: string, favorite: boolean): Promise<void> {
-  await db.exercises.update(id, { isFavorite: favorite })
+  await db.exercises.update(id, { isFavorite: favorite, updatedAt: Date.now() })
 }
 
 /**
@@ -32,7 +34,7 @@ export async function saveExerciseWithSync(
 ): Promise<{ renamedWorkouts: number }> {
   const nameChanged = oldName.trim() !== exercise.name.trim()
   await db.transaction('rw', db.exercises, db.plans, db.workouts, async () => {
-    await db.exercises.put(exercise)
+    await db.exercises.put({ ...exercise, updatedAt: Date.now() })
     if (!nameChanged) return
     const [plans, workouts] = await Promise.all([
       db.plans.toArray(),
@@ -46,7 +48,9 @@ export async function saveExerciseWithSync(
       exercise.name,
     )
     await Promise.all(
-      synced.workouts.map((w) => db.workouts.update(w.id, { exercises: w.exercises })),
+      synced.workouts.map((w) =>
+        db.workouts.update(w.id, { exercises: w.exercises, updatedAt: Date.now() }),
+      ),
     )
   })
   const workouts = await db.workouts.toArray()
@@ -63,11 +67,12 @@ export async function getAllPlans(): Promise<WorkoutPlan[]> {
 }
 
 export async function putPlan(plan: WorkoutPlan): Promise<void> {
-  await db.plans.put(plan)
+  await db.plans.put({ ...plan, updatedAt: Date.now() })
 }
 
 export async function removePlan(id: string): Promise<void> {
   await db.plans.delete(id)
+  addTombstone('plan', id)
 }
 
 // ============ 训练记录 ============
@@ -78,11 +83,12 @@ export async function getAllWorkouts(): Promise<Workout[]> {
 }
 
 export async function putWorkout(workout: Workout): Promise<void> {
-  await db.workouts.put(workout)
+  await db.workouts.put({ ...workout, updatedAt: Date.now() })
 }
 
 export async function removeWorkout(id: string): Promise<void> {
   await db.workouts.delete(id)
+  addTombstone('workout', id)
 }
 
 // ============ 派生查询（从历史记录动态计算） ============

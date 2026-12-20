@@ -29,8 +29,27 @@ const FORMAT_EXAMPLE = `{
 }`
 
 export function DataPage() {
-  const { exercises, plans, workouts, saveWorkout, notify } = useApp()
+  const {
+    exercises,
+    plans,
+    workouts,
+    saveWorkout,
+    notify,
+    syncConfig,
+    syncStatus,
+    saveSyncSettings,
+    runSync,
+    runConnectionTest,
+  } = useApp()
   const fileRef = useRef<HTMLInputElement>(null)
+
+  // 多设备同步设置
+  const [syncUrl, setSyncUrl] = useState(syncConfig.url)
+  const [syncToken, setSyncToken] = useState(syncConfig.token)
+  const [syncAuto, setSyncAuto] = useState(syncConfig.autoSync)
+  const [syncInterval, setSyncInterval] = useState(syncConfig.intervalSec)
+  const [confirmPush, setConfirmPush] = useState(false)
+  const [confirmPull, setConfirmPull] = useState(false)
 
   // 全量恢复
   const [restoreText, setRestoreText] = useState<string | null>(null)
@@ -128,6 +147,7 @@ export function DataPage() {
     setRestoreCheck(null)
     if (result.ok) {
       notify(`恢复完成：${result.counts?.workouts ?? 0} 条训练记录`, 'success')
+      if (syncConfig.url && syncConfig.token) void runSync('push')
     } else {
       notify(result.error ?? '恢复失败', 'error')
     }
@@ -143,6 +163,7 @@ export function DataPage() {
     setRestoreCheck(null)
     if (result.ok && result.counts) {
       const c = result.counts
+      if (syncConfig.url && syncConfig.token) void runSync('push')
       notify(
         `合并完成：新增 ${c.exercisesAdded} 个动作、${c.plansAdded} 个计划、${c.workoutsAdded} 条训练记录` +
           `（跳过已存在：${c.exercisesSkipped} / ${c.plansSkipped} / ${c.workoutsSkipped}）`,
@@ -151,6 +172,49 @@ export function DataPage() {
     } else {
       notify(result.error ?? '合并失败', 'error')
     }
+  }
+
+  function handleSaveSync() {
+    saveSyncSettings({
+      url: syncUrl.trim(),
+      token: syncToken.trim(),
+      autoSync: syncAuto,
+      intervalSec: syncInterval,
+    })
+    notify('同步设置已保存', 'success')
+  }
+
+  async function handleSyncTest() {
+    const result = await runConnectionTest()
+    notify(result.ok ? `连接成功，服务器版本 ${result.revision ?? '-'}` : `连接失败：${result.error}`, result.ok ? 'success' : 'error')
+  }
+
+  async function handleSyncNow() {
+    const result = await runSync('merge')
+    notify(
+      result.ok
+        ? `同步完成：${result.counts?.workouts ?? 0} 条训练记录、${result.counts?.exercises ?? 0} 个动作`
+        : `同步失败：${result.error}`,
+      result.ok ? 'success' : 'error',
+    )
+  }
+
+  async function handlePush() {
+    setConfirmPush(false)
+    const result = await runSync('push')
+    notify(
+      result.ok ? '已用本机数据覆盖服务器' : `上传失败：${result.error}`,
+      result.ok ? 'success' : 'error',
+    )
+  }
+
+  async function handlePull() {
+    setConfirmPull(false)
+    const result = await runSync('pull')
+    notify(
+      result.ok ? '已用服务器数据覆盖本机' : `下载失败：${result.error}`,
+      result.ok ? 'success' : 'error',
+    )
   }
 
   async function readClipboard() {
@@ -260,6 +324,95 @@ export function DataPage() {
         <p className="mt-3 rounded-lg bg-amber-50 p-2.5 text-[11px] leading-relaxed text-amber-800">
           <Icon name="warning" className="mr-1 inline h-3.5 w-3.5" />
           导入会先校验文件，通过后可选「合并导入」（只补进当前库缺少的数据，现有数据不变）或「覆盖恢复」（清空后写入）。校验不通过的文件不会被写入。
+        </p>
+      </section>
+
+      {/* 多设备同步 */}
+      <section className="card p-4">
+        <div className="mb-3 flex items-center gap-2">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+            <Icon name="database" className="h-4 w-4" />
+          </span>
+          <div>
+            <h3 className="text-sm font-bold text-slate-800">多设备同步</h3>
+            <p className="text-[11px] text-slate-500">数据统一存在电脑上，手机离线也能记录，联网后自动同步</p>
+          </div>
+        </div>
+
+        <div className="grid gap-2">
+          <label className="block">
+            <span className="text-[11px] font-medium text-slate-600">服务器地址</span>
+            <input
+              className="input mt-1 w-full text-xs"
+              placeholder="https://你的电脑名.ts.net"
+              value={syncUrl}
+              onChange={(e) => setSyncUrl(e.target.value)}
+            />
+          </label>
+          <label className="block">
+            <span className="text-[11px] font-medium text-slate-600">访问令牌</span>
+            <input
+              className="input mt-1 w-full font-mono text-xs"
+              type="password"
+              placeholder="电脑上启动服务时显示的令牌"
+              value={syncToken}
+              onChange={(e) => setSyncToken(e.target.value)}
+            />
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="flex items-center gap-2 rounded-xl bg-slate-50 p-2.5 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={syncAuto}
+                onChange={(e) => setSyncAuto(e.target.checked)}
+                className="h-4 w-4 accent-brand-600"
+              />
+              自动同步
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-medium text-slate-600">间隔（秒）</span>
+              <input
+                className="input mt-1 w-full text-xs"
+                type="number"
+                min={10}
+                value={syncInterval}
+                onChange={(e) => setSyncInterval(Number(e.target.value) || 60)}
+              />
+            </label>
+          </div>
+        </div>
+
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <button className="btn-secondary" onClick={handleSaveSync}>保存设置</button>
+          <button className="btn-secondary" onClick={() => void handleSyncTest()}>测试连接</button>
+          <button className="btn-primary col-span-2" disabled={syncStatus.syncing} onClick={() => void handleSyncNow()}>
+            {syncStatus.syncing ? '同步中…' : '立即同步'}
+          </button>
+        </div>
+
+        <div className="mt-3 rounded-xl bg-slate-50 p-3 text-[11px] leading-relaxed text-slate-600">
+          <p>
+            状态：
+            {syncStatus.syncing
+              ? '正在同步…'
+              : syncStatus.error
+                ? <span className="text-red-600">{syncStatus.error}</span>
+                : syncConfig.url
+                  ? '已就绪'
+                  : '尚未配置'}
+          </p>
+          {syncStatus.lastAt && <p>上次成功同步：{new Date(syncStatus.lastAt).toLocaleString('zh-CN', { hour12: false })}</p>}
+          {syncStatus.revision !== null && <p>服务器版本：{syncStatus.revision}</p>}
+        </div>
+
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <button className="btn-secondary" onClick={() => setConfirmPush(true)}>上传本机覆盖服务器</button>
+          <button className="btn-secondary" onClick={() => setConfirmPull(true)}>下载服务器覆盖本机</button>
+        </div>
+
+        <p className="mt-3 rounded-lg bg-amber-50 p-2.5 text-[11px] leading-relaxed text-amber-800">
+          <Icon name="warning" className="mr-1 inline h-3.5 w-3.5" />
+          首次使用：先在电脑上启动同步服务，把服务显示的令牌填到上面，点「上传本机覆盖服务器」把现有数据设为数据中心；再到手机上填同样的地址和令牌，点「立即同步」。
         </p>
       </section>
 
@@ -495,6 +648,36 @@ export function DataPage() {
           </div>
         </div>
       </Modal>
+
+      <ConfirmDialog
+        open={confirmPush}
+        title="上传本机数据覆盖服务器"
+        message={
+          <>
+            <p className="font-semibold text-amber-700">⚠️ 服务器上的现有数据将被本机数据替换。</p>
+            <p className="mt-2">其他设备尚未同步的改动会丢失。首次搭建数据中心时用这个按钮。</p>
+          </>
+        }
+        confirmText="确认上传"
+        danger
+        onCancel={() => setConfirmPush(false)}
+        onConfirm={() => void handlePush()}
+      />
+
+      <ConfirmDialog
+        open={confirmPull}
+        title="下载服务器数据覆盖本机"
+        message={
+          <>
+            <p className="font-semibold text-amber-700">⚠️ 本机现有数据将被服务器数据替换。</p>
+            <p className="mt-2">本机尚未上传的改动会丢失。新设备首次加入时用这个按钮。</p>
+          </>
+        }
+        confirmText="确认下载"
+        danger
+        onCancel={() => setConfirmPull(false)}
+        onConfirm={() => void handlePull()}
+      />
 
       {/* 恢复确认 */}
       <ConfirmDialog

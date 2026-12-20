@@ -46,6 +46,9 @@ function validateExercise(value: unknown, path: string): string | null {
   if (typeof value.isFavorite !== 'boolean') return `${path}.isFavorite：必须是布尔值`
   if (typeof value.isCustom !== 'boolean') return `${path}.isCustom：必须是布尔值`
   if (!isNonNegativeNumber(value.createdAt)) return `${path}.createdAt：必须是有限的非负数值`
+  if (value.updatedAt !== undefined && !isFiniteNumber(value.updatedAt)) {
+    return `${path}.updatedAt：必须是有限数值`
+  }
   // v2 新增字段：可选，缺失视为旧版本数据；存在时必须类型正确
   const muscleErr = validateMuscleGroups(value.primaryMuscles, `${path}.primaryMuscles`)
   if (muscleErr) return muscleErr

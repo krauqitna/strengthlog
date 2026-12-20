@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
@@ -16,6 +16,15 @@ import {
 } from '../db/queries'
 import type { Exercise, Workout, WorkoutPlan } from '../types'
 import { uid } from '../lib/utils'
+import {
+  loadSyncConfig,
+  saveSyncConfig,
+  syncNow,
+  testConnection,
+  type SyncConfig,
+  type SyncMode,
+  type SyncResult,
+} from '../lib/sync'
 
 export interface ToastMessage {
   id: string
@@ -40,6 +49,17 @@ interface AppContextValue {
   deletePlan: (id: string) => Promise<void>
   saveWorkout: (w: Workout) => Promise<void>
   deleteWorkout: (id: string) => Promise<void>
+  /** 多设备同步 */
+  syncConfig: SyncConfig
+  syncStatus: {
+    syncing: boolean
+    lastAt: number | null
+    error: string | null
+    revision: number | null
+  }
+  saveSyncSettings: (config: SyncConfig) => void
+  runSync: (mode?: SyncMode) => Promise<SyncResult>
+  runConnectionTest: () => Promise<SyncResult>
   toasts: ToastMessage[]
   notify: (text: string, kind?: ToastMessage['kind']) => void
   dismissToast: (id: string) => void
@@ -62,6 +82,58 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   })
   const [toasts, setToasts] = useState<ToastMessage[]>([])
+
+  const [syncConfig, setSyncConfig] = useState<SyncConfig>(() => loadSyncConfig())
+  const [syncStatus, setSyncStatus] = useState<{
+    syncing: boolean
+    lastAt: number | null
+    error: string | null
+    revision: number | null
+  }>({ syncing: false, lastAt: null, error: null, revision: null })
+  const syncingRef = useRef(false)
+
+  const runSync = useCallback(async (mode: SyncMode = 'merge'): Promise<SyncResult> => {
+    if (syncingRef.current) return { ok: false, error: '正在同步中，请稍候' }
+    syncingRef.current = true
+    setSyncStatus((s) => ({ ...s, syncing: true, error: null }))
+    const result = await syncNow(mode)
+    setSyncStatus((s) => ({
+      syncing: false,
+      lastAt: result.ok ? Date.now() : s.lastAt,
+      error: result.ok ? null : result.error ?? '同步失败',
+      revision: result.ok ? result.revision ?? s.revision : s.revision,
+    }))
+    syncingRef.current = false
+    return result
+  }, [])
+
+  const saveSettings = useCallback((config: SyncConfig) => {
+    saveSyncConfig(config)
+    setSyncConfig(config)
+    setSyncStatus((s) => ({ ...s, lastAt: null, error: null, revision: null }))
+  }, [])
+
+  const runConnectionTest = useCallback(async (): Promise<SyncResult> => {
+    const result = await testConnection(loadSyncConfig())
+    setSyncStatus((s) => ({ ...s, error: result.ok ? null : result.error ?? '连接失败' }))
+    return result
+  }, [])
+
+  // 自动同步：启动时、每隔一段时间、以及网络恢复时各同步一次
+  useEffect(() => {
+    if (!syncConfig.autoSync || !syncConfig.url.trim() || !syncConfig.token.trim()) return
+    void runSync()
+    const timer = window.setInterval(
+      () => void runSync(),
+      Math.max(10, syncConfig.intervalSec) * 1000,
+    )
+    const onOnline = () => void runSync()
+    window.addEventListener('online', onOnline)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('online', onOnline)
+    }
+  }, [syncConfig, runSync])
 
   const setActiveWorkoutId = useCallback((id: string | null) => {
     setActiveId(id)
@@ -109,6 +181,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       deletePlan: removePlan,
       saveWorkout: putWorkout,
       deleteWorkout: removeWorkout,
+      syncConfig,
+      syncStatus,
+      saveSyncSettings: saveSettings,
+      runSync,
+      runConnectionTest,
       toasts,
       notify,
       dismissToast,
@@ -119,6 +196,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       workouts,
       activeWorkoutId,
       setActiveWorkoutId,
+      syncConfig,
+      syncStatus,
+      saveSettings,
+      runSync,
+      runConnectionTest,
       toasts,
       notify,
       dismissToast,

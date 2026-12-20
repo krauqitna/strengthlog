@@ -25,7 +25,7 @@ function titleFor(pathname: string): string {
 export function Layout() {
   const location = useLocation()
   const navigate = useNavigate()
-  const { toasts, dismissToast } = useApp()
+  const { toasts, dismissToast, syncConfig, syncStatus } = useApp()
   const isHome = location.pathname === '/'
   const title = titleFor(location.pathname)
 
@@ -48,6 +48,25 @@ export function Layout() {
               <Icon name="dumbbell" className="h-5 w-5" />
             </span>
             <h1 className="truncate text-base font-bold text-slate-900">{title}</h1>
+            {syncConfig.url && (
+              <button
+                onClick={() => navigate('/data')}
+                className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium"
+                title="查看同步状态"
+              >
+                <span
+                  className={
+                    syncStatus.syncing
+                      ? 'text-blue-600'
+                      : syncStatus.error
+                        ? 'text-red-600'
+                        : 'text-emerald-600'
+                  }
+                >
+                  {syncStatus.syncing ? '同步中' : syncStatus.error ? '同步异常' : '已同步'}
+                </span>
+              </button>
+            )}
           </div>
           {/* 电脑端顶部导航 */}
           <nav className="ml-auto hidden items-center gap-1 md:flex">

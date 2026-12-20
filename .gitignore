@@ -15,6 +15,9 @@ dist-ssr
 # WorkBuddy 项目内部数据（不应公开）
 .workbuddy/
 
+# 同步服务的本地数据与令牌（绝不提交）
+server/data/
+
 # 本地打包产物与临时测试文件
 *.zip
 .wbapp_*.genie

@@ -39,6 +39,8 @@ export interface Exercise {
   isFavorite: boolean
   isCustom: boolean
   createdAt: number
+  /** 最后修改时间（同步用，旧数据缺失时回退 createdAt） */
+  updatedAt?: number
   /** 主要训练部位（v2 新增，可选以兼容旧数据） */
   primaryMuscles?: MuscleGroup[]
   /** 次要参与部位（v2 新增，可选以兼容旧数据） */
