@@ -17,6 +17,7 @@ dist-ssr
 
 # 同步服务的本地数据与令牌（绝不提交）
 server/data/
+backup/
 
 # 本地打包产物与临时测试文件
 *.zip
