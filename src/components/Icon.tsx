@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 
 const paths: Record<string, ReactNode> = {
   home: <><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="M9 21v-7h6v7" /></>,
-  dumbbell: <><path d="M6.5 6.5 17.5 17.5" /><path d="m4 8 4-4" /><path d="m16 20 4-4" /><path d="M2 10v4M22 10v4" /></>,
+  dumbbell: <><path d="M6.5 6.5 17.5 17.5" /><path d="m4 8 4-4" /><path d="m16 20 4-4" /><path d="M2 6 6 2" /><path d="M18 22 22 18" /></>,
   calendar: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18" /></>,
   chart: <><path d="M3 3v18h18" /><path d="m7 15 4-5 3 3 5-7" /></>,
   database: <><ellipse cx="12" cy="5" rx="9" ry="3" /><path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5" /><path d="M3 12c0 1.7 4 3 9 3s9-1.3 9-3" /></>,
