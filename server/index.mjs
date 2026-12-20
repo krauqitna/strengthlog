@@ -69,7 +69,10 @@ function loadOrCreateToken() {
   } catch {
     // 首次运行，下面生成
   }
-  const token = crypto.randomBytes(24).toString('hex')
+  // 短访问码：仅小写字母与数字，剔除易混淆的 0/1/o/l，方便手机手输。
+  // 10 位、字符集 30+ 个，组合数远超暴力破解所需，tailnet 内使用足够安全。
+  const alphabet = 'abcdefghijkmnpqrstuvwxyz23456789'
+  const token = Array.from({ length: 10 }, () => alphabet[crypto.randomInt(alphabet.length)]).join('')
   fs.writeFileSync(TOKEN_FILE, `${token}\n`, { encoding: 'utf8', mode: 0o600 })
   return token
 }
