@@ -219,6 +219,12 @@ npm run server     # 默认 127.0.0.1:8787
 
 Tailscale 提供 HTTPS，PWA 可以正常安装；不暴露公网端口，也不需要域名和端口转发。
 
+**本机已配置（2026-12-20）**：Tailscale 设备名 `redo`，tailnet `krauqitna.github`，serve 已开启，实际地址为
+`https://redo.tailb2c05d.ts.net`（tailnet only，仅登录同一账号的设备可访问）。令牌在 `server/data/token.txt`。
+注意：若在 WorkBuddy 终端里用 curl 测这个地址，需加 `--noproxy '*'` 绕过终端的 HTTPS_PROXY，手机端不受影响。
+
+**按需启动（桌面图标）**：桌面有 `StrengthLog.vbs`，双击即「启动服务（若未运行）+ 打开网页」，一步到位，不常驻后台。原理：先探测 `http://127.0.0.1:8787/api/health`，不通才静默拉起 node 服务，再打开 `https://redo.tailb2c05d.ts.net`。注意：网页网址本身无法触发本地程序启动（浏览器安全限制），所以必须用这个图标作为入口；手机端也无法唤醒电脑，需电脑端已通过图标启动服务后手机才能同步。脚本内是 node 绝对路径，若升级/移动了 Node 或项目目录，需同步修改。Tailscale 的 serve 配置由 Tailscale 服务自身持久化，重启后自动恢复。
+
 ### 3. 应用内配置
 
 数据管理 → 多设备同步：

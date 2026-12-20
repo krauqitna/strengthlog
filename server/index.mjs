@@ -238,6 +238,16 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
+    // 诊断端点：用 ?token=xxx 校验令牌是否正确（仅 tailnet 内可用，便于手机排查）
+    if (pathname === '/api/check' && req.method === 'GET') {
+      const t = url.searchParams.get('token') || ''
+      const got = Buffer.from(t)
+      const want = Buffer.from(TOKEN)
+      const match = got.length === want.length && crypto.timingSafeEqual(got, want)
+      sendJson(res, 200, { ok: match, gotLength: got.length, wantLength: want.length }, origin)
+      return
+    }
+
     if (pathname.startsWith('/api/')) {
       if (!isAuthorized(req)) {
         sendJson(res, 401, { error: '令牌无效或缺失' }, origin)

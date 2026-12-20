@@ -46,6 +46,7 @@ export function DataPage() {
   // 多设备同步设置
   const [syncUrl, setSyncUrl] = useState(syncConfig.url)
   const [syncToken, setSyncToken] = useState(syncConfig.token)
+  const [showToken, setShowToken] = useState(false)
   const [syncAuto, setSyncAuto] = useState(syncConfig.autoSync)
   const [syncInterval, setSyncInterval] = useState(syncConfig.intervalSec)
   const [confirmPush, setConfirmPush] = useState(false)
@@ -350,14 +351,29 @@ export function DataPage() {
             />
           </label>
           <label className="block">
-            <span className="text-[11px] font-medium text-slate-600">访问令牌</span>
+            <span className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-slate-600">访问令牌</span>
+              <button
+                type="button"
+                className="text-[11px] text-brand-600 underline"
+                onClick={() => setShowToken((v) => !v)}
+              >
+                {showToken ? '隐藏' : '显示'}
+              </button>
+            </span>
             <input
               className="input mt-1 w-full font-mono text-xs"
-              type="password"
+              type={showToken ? 'text' : 'password'}
               placeholder="电脑上启动服务时显示的令牌"
               value={syncToken}
               onChange={(e) => setSyncToken(e.target.value)}
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
             />
+            <span className="mt-1 block text-[10px] text-slate-500">
+              可长按粘贴；若手动输入，注意令牌为小写字母和数字
+            </span>
           </label>
           <div className="grid grid-cols-2 gap-2">
             <label className="flex items-center gap-2 rounded-xl bg-slate-50 p-2.5 text-xs text-slate-700">
