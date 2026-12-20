@@ -11,10 +11,17 @@ import { buildAddedExercises, buildInitialExercises } from '../data/seed'
  * - 绝不要删除旧版本块，也不要仅靠"清空数据库"来升级——那样会丢数据。
  * - 未来新增字段放在对象里、用可选值读取即可向前兼容。
  */
+/** 本地元数据（非用户数据，不进备份）：如自动备份授权的目录句柄 */
+export interface MetaRecord {
+  key: string
+  value: unknown
+}
+
 class AppDatabase extends Dexie {
   declare exercises: Table<Exercise, string>
   declare plans: Table<WorkoutPlan, string>
   declare workouts: Table<Workout, string>
+  declare meta: Table<MetaRecord, string>
 
   constructor() {
     super('StrengthLogDB')
@@ -60,6 +67,15 @@ class AppDatabase extends Dexie {
           })
         }
       }
+    })
+
+    // v3：新增 meta 表存本地元数据（自动备份目录句柄等）。
+    // 该表不参与备份/恢复，也不覆盖已有数据。
+    this.version(3).stores({
+      exercises: 'id, name, isFavorite, createdAt',
+      plans: 'id, name, updatedAt',
+      workouts: 'id, date, planId, status, createdAt',
+      meta: 'key',
     })
 
     // 仅当数据库第一次创建（全新安装）时写入初始动作库。

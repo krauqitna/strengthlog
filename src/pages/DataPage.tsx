@@ -1,8 +1,23 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Icon } from '../components/Icon'
 import { ConfirmDialog, Modal } from '../components/Common'
 import { useApp } from '../context/AppContext'
 import { buildBackupPayload, exportBackup, mergeBackup, restoreBackup, validateBackup, type ValidationResult } from '../lib/backup'
+import {
+  clearBackupDirHandle,
+  getLastBackupAt,
+  hasWritePermission,
+  isBackupFileName,
+  listBackups,
+  loadBackupDirHandle,
+  pickBackupDirectory,
+  readBackupFile,
+  requestWritePermission,
+  runManualBackup,
+  saveBackupDirHandle,
+  type BackupDirectoryHandle,
+  type BackupInfo,
+} from '../lib/autoBackup'
 import { buildImportWorkout, findWorkoutsByDate, parseImport, resolveImportMode, type ImportMode } from '../lib/importWorkout'
 import { serializeWorkoutsExport } from '../lib/workoutsExport'
 import { copyTextToClipboard } from '../lib/clipboard'
@@ -71,6 +86,108 @@ export function DataPage() {
   // 剪贴板导出（失败时的手动复制降级）
   const [fallbackText, setFallbackText] = useState<string | null>(null)
   const [fallbackTitle, setFallbackTitle] = useState('手动复制')
+
+  // 自动备份
+  const [backupDir, setBackupDir] = useState<BackupDirectoryHandle | null>(null)
+  const [backupPermOk, setBackupPermOk] = useState(false)
+  const [backupLastAt, setBackupLastAt] = useState<number | null>(null)
+  const [backupList, setBackupList] = useState<BackupInfo[]>([])
+  const [backupBusy, setBackupBusy] = useState(false)
+  const [backupMsg, setBackupMsg] = useState('')
+  const [restoreFromName, setRestoreFromName] = useState<string | null>(null)
+
+  async function refreshBackupState() {
+    const dir = await loadBackupDirHandle()
+    setBackupDir(dir)
+    setBackupLastAt(getLastBackupAt())
+    if (dir) {
+      const ok = await hasWritePermission(dir)
+      setBackupPermOk(ok)
+      setBackupList(ok ? await listBackups(dir) : [])
+    } else {
+      setBackupPermOk(false)
+      setBackupList([])
+    }
+  }
+
+  // 进入数据页时刷新备份状态
+  useEffect(() => { void refreshBackupState() }, [])
+
+  async function handleChooseBackupDir() {
+    setBackupBusy(true)
+    setBackupMsg('')
+    try {
+      const dir = await pickBackupDirectory()
+      const granted = await requestWritePermission(dir)
+      await saveBackupDirHandle(dir)
+      setBackupDir(dir)
+      setBackupPermOk(granted)
+      setBackupMsg(granted ? '已选择备份文件夹' : '已选择文件夹，但写入权限未授予')
+      setBackupList(granted ? await listBackups(dir) : [])
+      notify(granted ? '备份文件夹已设置' : '请重新选择并允许写入', granted ? 'success' : 'error')
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      setBackupMsg(msg.includes('cancel') ? '已取消选择' : `选择失败：${msg}`)
+      if (!msg.includes('cancel')) notify(`选择备份文件夹失败：${msg}`, 'error')
+    } finally {
+      setBackupBusy(false)
+    }
+  }
+
+  async function handleBackupNow() {
+    setBackupBusy(true)
+    setBackupMsg('')
+    const result = await runManualBackup()
+    setBackupBusy(false)
+    if (result.ok) {
+      setBackupMsg(`备份成功：${result.fileName ?? ''}`)
+      if ((result.pruned?.length ?? 0) > 0) setBackupMsg((m) => `${m}；清理 ${result.pruned?.length} 个旧备份`)
+      notify(`已备份 ${result.counts?.workouts ?? 0} 条训练记录`, 'success')
+    } else {
+      setBackupMsg(`备份失败：${result.error ?? '未知错误'}`)
+      notify(result.error ?? '备份失败', 'error')
+    }
+    await refreshBackupState()
+  }
+
+  async function handleUnlinkBackupDir() {
+    await clearBackupDirHandle()
+    setBackupDir(null)
+    setBackupPermOk(false)
+    setBackupList([])
+    setBackupMsg('已解除备份文件夹（历史备份文件未删除）')
+    notify('已解除备份文件夹', 'info')
+  }
+
+  function askRestoreFromBackup(name: string) {
+    if (!isBackupFileName(name)) return
+    setRestoreFromName(name)
+  }
+
+  async function handleRestoreFromBackup() {
+    if (!restoreFromName || !backupDir) return
+    setBackupBusy(true)
+    try {
+      const text = await readBackupFile(backupDir, restoreFromName)
+      const parsed = JSON.parse(text)
+      const check = validateBackup(parsed)
+      if (!check.ok) {
+        notify(`该备份文件已损坏：${check.error}`, 'error')
+        return
+      }
+      const result = await restoreBackup(text)
+      if (result.ok) {
+        notify(`恢复完成：${result.counts?.workouts ?? 0} 条训练记录。同步设置已恢复，请刷新页面使其生效。`, 'success')
+      } else {
+        notify(result.error ?? '恢复失败', 'error')
+      }
+    } catch (e) {
+      notify(`读取备份失败：${e instanceof Error ? e.message : String(e)}`, 'error')
+    } finally {
+      setBackupBusy(false)
+      setRestoreFromName(null)
+    }
+  }
 
   const completed = workouts.filter((w) => w.status === 'completed')
   const totalVolume = completed.reduce((s, w) => s + workoutVolume(w), 0)
@@ -324,6 +441,98 @@ export function DataPage() {
         <p className="mt-3 rounded-lg bg-amber-50 p-2.5 text-[11px] leading-relaxed text-amber-800">
           <Icon name="warning" className="mr-1 inline h-3.5 w-3.5" />
           导入会先校验文件，通过后可选「合并导入」（只补进当前库缺少的数据，现有数据不变）或「覆盖恢复」（清空后写入）。校验不通过的文件不会被写入。
+        </p>
+      </section>
+
+      {/* 自动备份 */}
+      <section className="card p-4">
+        <div className="mb-3 flex items-center gap-2">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-violet-50 text-violet-600">
+            <Icon name="save" className="h-4 w-4" />
+          </span>
+          <div>
+            <h3 className="text-sm font-bold text-slate-800">自动备份（本机）</h3>
+            <p className="text-[11px] text-slate-500">只在打开本应用时检查，满 24 小时自动备份一次，无需任何后台程序</p>
+          </div>
+        </div>
+
+        {/* 状态概览 */}
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          <div className="rounded-xl bg-slate-50 p-3">
+            <p className="text-[11px] text-slate-500">上次成功备份</p>
+            <p className="mt-0.5 text-xs font-semibold text-slate-800">
+              {backupLastAt ? new Date(backupLastAt).toLocaleString('zh-CN', { hour12: false }) : '尚未备份'}
+            </p>
+          </div>
+          <div className="rounded-xl bg-slate-50 p-3">
+            <p className="text-[11px] text-slate-500">当前状态</p>
+            <p className="mt-0.5 text-xs font-semibold text-slate-800">
+              {!backupDir
+                ? '未设置文件夹'
+                : !backupPermOk
+                  ? '需重新授权'
+                  : '就绪 · 打开时自动检查'}
+            </p>
+          </div>
+          <div className="rounded-xl bg-slate-50 p-3">
+            <p className="text-[11px] text-slate-500">有效备份数</p>
+            <p className="mt-0.5 text-xs font-semibold text-slate-800">{backupList.length} 个（最多保留 30）</p>
+          </div>
+        </div>
+
+        <div className="mt-3 rounded-xl bg-slate-50 p-3 text-[11px] leading-relaxed text-slate-600">
+          <p className="font-medium text-slate-700">备份位置</p>
+          <p className="mt-0.5 break-all">
+            {backupDir ? backupDir.name : '尚未选择文件夹'}
+          </p>
+          <p className="mt-1 text-[10px] text-slate-500">
+            浏览器不允许网页直接打开系统文件夹或显示完整路径。请在文件管理器中进入你当初选择的文件夹查看备份文件。
+          </p>
+        </div>
+
+        {backupMsg && <p className="mt-2 text-[11px] text-slate-600">{backupMsg}</p>}
+
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <button className="btn-secondary" disabled={backupBusy} onClick={() => void handleChooseBackupDir()}>
+            <Icon name="save" className="h-4 w-4" /> {backupDir ? '更换文件夹' : '选择备份文件夹'}
+          </button>
+          <button
+            className="btn-primary"
+            disabled={backupBusy || !backupDir || !backupPermOk}
+            onClick={() => void handleBackupNow()}
+          >
+            <Icon name="download" className="h-4 w-4" /> {backupBusy ? '处理中…' : '立即备份'}
+          </button>
+        </div>
+
+        {backupDir && (
+          <button className="mt-2 text-[11px] text-slate-500 underline" onClick={() => void handleUnlinkBackupDir()}>
+            解除备份文件夹（不删除已生成的备份文件）
+          </button>
+        )}
+
+        {/* 备份列表与恢复 */}
+        {backupList.length > 0 && (
+          <div className="mt-4">
+            <p className="mb-2 text-xs font-bold text-slate-800">备份文件（点击恢复）</p>
+            <div className="max-h-48 space-y-1 overflow-y-auto rounded-xl border border-slate-200 p-1">
+              {[...backupList].reverse().map((b) => (
+                <button
+                  key={b.name}
+                  className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[11px] hover:bg-slate-50"
+                  onClick={() => askRestoreFromBackup(b.name)}
+                >
+                  <span className="font-mono text-slate-700">{b.name.replace(/\.json$/, '')}</span>
+                  <span className="text-slate-400">{(b.size / 1024).toFixed(1)} KB</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <p className="mt-3 rounded-lg bg-violet-50 p-2.5 text-[11px] leading-relaxed text-violet-800">
+          <Icon name="info" className="mr-1 inline h-3.5 w-3.5" />
+          每个备份都是完整数据（训练记录、计划、动作库含自定义动作，以及设置）。先写临时文件、校验通过后才正式保存；中途异常不会破坏已有备份。需要 Edge / Chrome，手机端浏览器不支持文件夹授权。
         </p>
       </section>
 
@@ -705,6 +914,23 @@ export function DataPage() {
         danger
         onCancel={() => { if (!restoring) { setConfirmRestore(false); setRestoreText(null) } }}
         onConfirm={() => void handleRestore()}
+      />
+
+      {/* 自动备份恢复确认 */}
+      <ConfirmDialog
+        open={restoreFromName !== null}
+        title="从自动备份恢复"
+        message={
+          <>
+            <p className="font-semibold text-amber-700">⚠️ 此操作会覆盖当前设备上的全部数据！</p>
+            <p className="mt-2 font-mono text-[11px] break-all">{restoreFromName}</p>
+            <p className="mt-2">当前训练记录、计划、动作库将被该备份替换。恢复前会自动校验文件完整性，损坏的备份不会被写入。确定继续吗？</p>
+          </>
+        }
+        confirmText={backupBusy ? '恢复中…' : '覆盖并恢复'}
+        danger
+        onCancel={() => { if (!backupBusy) setRestoreFromName(null) }}
+        onConfirm={() => void handleRestoreFromBackup()}
       />
 
       {/* 格式规范 */}

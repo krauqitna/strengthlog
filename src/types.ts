@@ -114,6 +114,19 @@ export interface Workout {
   updatedAt: number
 }
 
+/** 用户设置：不在数据库表里，存在浏览器 localStorage，需随完整备份一起保存 */
+export interface UserSettings {
+  /** 多设备同步配置（含访问码，属于本机私有信息） */
+  sync: {
+    url: string
+    token: string
+    autoSync: boolean
+    intervalSec: number
+  } | null
+  /** 当前正在进行的训练 ID */
+  activeWorkoutId: string | null
+}
+
 /** 全量备份文件结构 */
 export interface BackupFile {
   schemaVersion: number
@@ -122,6 +135,8 @@ export interface BackupFile {
   exercises: Exercise[]
   plans: WorkoutPlan[]
   workouts: Workout[]
+  /** 用户设置（v3 新增，可选以兼容旧备份） */
+  settings?: UserSettings
 }
 
 /** 剪贴板导入的单组 */

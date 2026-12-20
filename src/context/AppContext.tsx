@@ -25,6 +25,7 @@ import {
   type SyncMode,
   type SyncResult,
 } from '../lib/sync'
+import { runAutoBackupIfDue } from '../lib/autoBackup'
 
 export interface ToastMessage {
   id: string
@@ -164,6 +165,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setActiveWorkoutId(null)
     }
   }, [workouts, activeWorkoutId, setActiveWorkoutId])
+
+  // 启动自动备份：应用打开时检查一次，距上次成功备份 >= 24h 才执行。
+  // 完全在应用进程内异步进行，不启动任何后台程序/定时任务；关闭软件后什么都不运行。
+  // 等数据加载完成后只触发一次（StrictMode 下用 ref 防重复）；失败不提示打扰，下次启动重试。
+  const autoBackupRan = useRef(false)
+  useEffect(() => {
+    const dataReady = exercises !== undefined && plans !== undefined && workouts !== undefined
+    if (!dataReady || autoBackupRan.current) return
+    autoBackupRan.current = true
+    void runAutoBackupIfDue().then((result) => {
+      if (result.ok && result.action === 'created') {
+        notify(`已自动备份 ${result.counts?.workouts ?? 0} 条训练记录`, 'success')
+      }
+      // 失败静默：没有人授权目录时属正常情况，设置页会显示状态
+    })
+  }, [exercises, plans, workouts, notify])
 
   const value = useMemo<AppContextValue>(
     () => ({

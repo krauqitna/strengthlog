@@ -5,8 +5,9 @@ import {
   SCHEMA_VERSION,
   WORKOUT_STATUSES,
 } from '../types'
-import type { BackupFile, Exercise, Workout, WorkoutPlan } from '../types'
+import type { BackupFile, Exercise, UserSettings, Workout, WorkoutPlan } from '../types'
 import { safeFileName } from './utils'
+import { applyUserSettings, gatherUserSettings } from './userSettings'
 import {
   isFiniteNumber,
   isNonEmptyString,
@@ -168,6 +169,26 @@ function validateWorkout(w: unknown, path: string): string | null {
   return null
 }
 
+/** 用户设置可选校验：缺失兼容旧备份；存在时字段类型必须正确 */
+function validateUserSettings(value: unknown, path: string): string | null {
+  if (value === undefined) return null
+  if (!isObject(value)) return `${path}：必须是对象`
+  if (value.sync !== undefined && value.sync !== null) {
+    if (!isObject(value.sync)) return `${path}.sync：必须是对象或 null`
+    const s = value.sync
+    if (typeof s.url !== 'string') return `${path}.sync.url：必须是字符串`
+    if (typeof s.token !== 'string') return `${path}.sync.token：必须是字符串`
+    if (typeof s.autoSync !== 'boolean') return `${path}.sync.autoSync：必须是布尔值`
+    if (!isNonNegativeNumber(s.intervalSec)) return `${path}.sync.intervalSec：必须是有限非负数`
+  }
+  if (value.activeWorkoutId !== undefined && value.activeWorkoutId !== null) {
+    if (!isNonEmptyString(value.activeWorkoutId)) {
+      return `${path}.activeWorkoutId：必须是非空字符串或 null`
+    }
+  }
+  return null
+}
+
 /** ID 唯一性：主键重复会导致恢复时 bulkAdd 失败，提前给出明确位置 */
 function findDuplicateId(items: unknown[], path: string): string | null {
   const seen = new Set<string>()
@@ -212,6 +233,8 @@ export function validateBackup(raw: unknown): ValidationResult {
   if (!Array.isArray(raw.exercises) || !Array.isArray(raw.plans) || !Array.isArray(raw.workouts)) {
     return { ok: false, error: '缺少 exercises / plans / workouts 数组' }
   }
+  const settingsErr = validateUserSettings(raw.settings, 'settings')
+  if (settingsErr) return { ok: false, error: settingsErr }
 
   for (let i = 0; i < raw.exercises.length; i++) {
     const err = validateExercise(raw.exercises[i], `exercises[${i}]`)
@@ -260,6 +283,7 @@ export async function buildBackupPayload(): Promise<BackupFile> {
     exercises,
     plans,
     workouts,
+    settings: gatherUserSettings(),
   }
 }
 
@@ -312,6 +336,9 @@ export async function restoreBackup(text: string): Promise<RestoreResult> {
   } catch (e) {
     return { ok: false, error: `写入数据库失败：${e instanceof Error ? e.message : String(e)}` }
   }
+
+  // 数据库写入成功后才应用用户设置；设置写入失败不影响数据恢复结果。
+  applyUserSettings(data.settings as UserSettings | undefined)
 
   return {
     ok: true,
